@@ -1,0 +1,41 @@
+<?php
+
+/**
+ * Runs the worst inputs in a process with 64 MB of memory and a time limit, because running out
+ * of either ends PHP rather than raising an exception.
+ */
+class HostileInputTest extends PHPUnit\Framework\TestCase
+{
+	/** @dataProvider inputs */
+	public function testStaysWithinMemoryAndTime(string $class, string $make, string $expected)
+	{
+		$code = 'require ' . var_export(dirname(__DIR__) . '/test_tools/phpunit_bootstrap.php', true) . ';'
+			. '$text = ' . $make . ';'
+			. 'try { $reader = new Belisoful\Prado\Util\Calendar\ICal\\' . $class . '();'
+			. '$n = $reader instanceof Belisoful\Prado\Util\Calendar\ICal\TICalReader ? count($reader->read($text)->getComponents()) : iterator_count($reader->split($text));'
+			. 'echo "read ", $n, " problems ", $reader->getProblemCount(); } catch (Prado\Exceptions\TException $e) { echo $e->getErrorCode(); }';
+		$started = microtime(true);
+		exec(escapeshellarg(PHP_BINARY) . ' -d xdebug.mode=off -d memory_limit=64M -r ' . escapeshellarg($code) . ' 2>&1', $output, $status);
+		$this->assertSame($expected, implode("\n", $output));
+		$this->assertSame(0, $status);
+		$this->assertLessThan(20, microtime(true) - $started);
+	}
+
+	public static function inputs(): array
+	{
+		$wrap = fn (string $inner) => '"BEGIN:VCALENDAR\n" . ' . $inner . ' . "END:VCALENDAR\n"';
+		$events = $wrap('implode("", array_map(fn ($i) => "BEGIN:VEVENT\nUID:$i\nDTSTART:20270111T090000Z\nSUMMARY:Event number $i\nEND:VEVENT\n", range(1, 45000)))');
+		return [
+			'too large' => ['TICalReader', $wrap('str_repeat("X:1\n", 1400000)'), 'calendar_input_too_large'],
+			'one endless line' => ['TICalReader', '"BEGIN:VCALENDAR\nX:" . str_repeat("a", 5000000)', 'calendar_line_too_long'],
+			'one line of folds' => ['TICalReader', $wrap('"X:" . str_repeat("\n a", 1700000) . "\n"'), 'calendar_line_too_long'],
+			'garbage' => ['TICalReader', $wrap('str_repeat("x\n", 2500000)'), 'read 0 problems 2500000'],
+			'small properties' => ['TICalReader', $wrap('str_repeat("BEGIN:VEVENT\n" . str_repeat("X;A=1:1\n", 499) . "END:VEVENT\n", 1200)'), 'calendar_total_properties_limit'],
+			'deep' => ['TICalReader', $wrap('str_repeat("BEGIN:X\n", 600000)'), 'calendar_depth_limit'],
+			'many components' => ['TICalReader', $wrap('str_repeat("BEGIN:X\nEND:X\n", 300000)'), 'calendar_components_limit'],
+			'many events, split' => ['TICalSplitter', $events, 'read 45000 problems 0'],
+			'small properties, split' => ['TICalSplitter', $wrap('str_repeat("BEGIN:VEVENT\nUID:1\n" . str_repeat("X:1\n", 499) . "END:VEVENT\n", 2400)'), 'calendar_total_properties_limit'],
+			'a list of commas' => ['TICalReader', $wrap('"X;A=" . str_repeat(",", 1000000) . ":1\n"'), 'read 0 problems 1'],
+		];
+	}
+}

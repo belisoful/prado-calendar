@@ -1,0 +1,46 @@
+parameters:
+    # Every runtime the package supports, 8.2 through 8.5: a function newer than the floor is
+    # reported, and so is one removed by the newest.
+    phpVersion:
+        min: 80200
+        max: 80500
+    # Above the level 3 every extension starts from; do not lower it.
+    level: 8
+    bootstrapFiles:
+        - tests/test_tools/phpstan-bootstrap.php
+    paths:
+        - src
+
+# PRADO components resolve methods and properties at runtime (behaviors, dynamic events, and
+# the get/set property convention), which PHPStan cannot see on its own. These extensions ship
+# with the framework and teach it those rules; without them a TComponent subclass reports false
+# positives on every dynamic call and property.
+services:
+    -
+        class: Prado\PHPStan\DynamicMethodsClassReflectionExtension
+        tags:
+            - phpstan.broker.methodsClassReflectionExtension
+    -
+        class: Prado\PHPStan\TComponentPropertiesReflectionExtension
+        tags:
+            - phpstan.broker.propertiesClassReflectionExtension
+    -
+        class: Prado\PHPStan\TComponentHasMethodTypeSpecifyingExtension
+        tags:
+            - phpstan.typeSpecifier.methodTypeSpecifyingExtension
+    -
+        class: Prado\PHPStan\TComponentCanGetPropertyTypeSpecifyingExtension
+        tags:
+            - phpstan.typeSpecifier.methodTypeSpecifyingExtension
+    -
+        class: Prado\PHPStan\TComponentCanSetPropertyTypeSpecifyingExtension
+        tags:
+            - phpstan.typeSpecifier.methodTypeSpecifyingExtension
+    -
+        class: Prado\PHPStan\TComponentIsaTypeSpecifyingExtension
+        tags:
+            - phpstan.typeSpecifier.methodTypeSpecifyingExtension
+    -
+        class: Prado\PHPStan\PradoMethodVisibleStaticMethodTypeSpecifyingExtension
+        tags:
+            - phpstan.typeSpecifier.staticMethodTypeSpecifyingExtension

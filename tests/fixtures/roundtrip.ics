@@ -1,0 +1,47 @@
+BEGIN:VCALENDAR
+PRODID:-//Example Inc//Calendar 1.0//EN
+VERSION:2.0
+CALSCALE:GREGORIAN
+x-wr-calname:Zwölf Bücher; not escaped
+BEGIN:VTIMEZONE
+TZID:Custom/Zone
+BEGIN:STANDARD
+DTSTART:19701101T020000
+TZOFFSETFROM:-0400
+TZOFFSETTO:-0500
+RRULE:FREQ=YEARLY;BYDAY=1SU;BYMONTH=11
+TZNAME:EST
+END:STANDARD
+END:VTIMEZONE
+BEGIN:VEVENT
+UID:040000008200E00074C5B7101A82E00800000000
+DTSTAMP:20270101T000000Z
+DTSTART;TZID="Custom/Zone":20270111T090000
+DTEND;TZID=Custom/Zone:20270111T100000
+RRULE:FREQ=WEEKLY;WKST=SU;COUNT=0010;INTERVAL=1;BYDAY=MO
+EXDATE;TZID=Custom/Zone:20270118T090000,20270125T090000
+attendee;CN="Smith, Jan";ROLE=REQ-PARTICIPANT;MEMBER="mailto:a@example.com","mailto:b@example.com":mailto:jan@example.com
+ATTENDEE;CN="Plain";X-NOTE=caret ^^ quote ^' line ^n end:mailto:p@example.com
+SUMMARY:Escapes \; \, \\ \n \N and an unescaped ; and , and \q
+DESCRIPTION:Ein langer Text mit Umlauten äöüß und Zeichen 日本語 🎉 Ein langer Text mit Umlauten äöüß und Zeichen 日本語 🎉 Ein langer Text mit Umlauten äöüß und Zeichen 日本語 🎉 Ein langer Text mit Umlauten äöüß und Zeichen 日本語 🎉 Ein langer Text mit Umlauten äöüß und Zeichen 日本語 🎉 Ein langer Text mit Umlauten äöüß und Zeichen 日本語 🎉 
+CATEGORIES:One,Two\, three
+X-VENDOR-PROP;X-P=1;X-P=2:a:b;c
+X-EMPTY:
+GEO:37.386013;-122.082932
+BEGIN:VALARM
+ACTION:DISPLAY
+TRIGGER;RELATED=START:-PT15M
+DESCRIPTION:x
+END:VALARM
+END:VEVENT
+BEGIN:X-UNKNOWN
+X-A:1
+BEGIN:X-INNER
+X-B:2
+END:X-INNER
+END:X-UNKNOWN
+BEGIN:VFREEBUSY
+UID:fb
+FREEBUSY;FBTYPE=BUSY:20270111T090000Z/PT1H,20270112T090000Z/20270112T100000Z
+END:VFREEBUSY
+END:VCALENDAR
