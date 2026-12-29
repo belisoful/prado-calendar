@@ -102,7 +102,7 @@ class TCalendarEvent extends TComponent
 		foreach ($calendar->getComponents('VEVENT') as $component) {
 			$event = new self($component);
 			$uid = $component->getText('UID');
-			if ($uid !== null && $event->getRecurrenceId() !== null) {
+			if ($uid !== null && $component->getProperty('RECURRENCE-ID') !== null) {
 				$overrides[] = [$uid, $event];
 			} else {
 				$events[] = $event;

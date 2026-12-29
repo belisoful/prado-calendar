@@ -72,7 +72,7 @@ class TVTimeZoneBuilder
 		$zones = $unknown = [];
 		foreach ($used as $id => [$first, $last]) {
 			$id = (string) $id;
-			$name = TCalendarTimeZoneResolver::findName($id);
+			$name = TCalendarTimeZoneResolver::findName($id) ?? TCalendarTimeZoneResolver::findWindowsName($id);
 			if ($name === null) {
 				$unknown[] = $id;
 			} else {

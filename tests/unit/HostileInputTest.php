@@ -38,4 +38,36 @@ class HostileInputTest extends PHPUnit\Framework\TestCase
 			'a list of commas' => ['TICalReader', $wrap('"X;A=" . str_repeat(",", 1000000) . ":1\n"'), 'read 0 problems 1'],
 		];
 	}
+
+	/** @dataProvider events */
+	public function testRecurrenceStaysWithinMemoryAndTime(string $events, string $expected)
+	{
+		$code = 'require ' . var_export(dirname(__DIR__) . '/test_tools/phpunit_bootstrap.php', true) . ';'
+			. '$text = "BEGIN:VCALENDAR\n" . ' . $events . ' . "END:VCALENDAR\n"; $from = gmmktime(0, 0, 0, 1, 1, 2026);'
+			. 'try { $sets = Belisoful\Prado\Util\Calendar\Recurrence\TRecurrenceSet::fromCalendar((new Belisoful\Prado\Util\Calendar\ICal\TICalReader())->read($text));'
+			. '$list = Belisoful\Prado\Util\Calendar\Recurrence\TRecurrenceSet::query($sets, $from, $from + 366 * 86400);'
+			. 'echo count($list), $list->getIsTruncated() ? " truncated" : ""; } catch (Prado\Exceptions\TException $e) { echo $e->getErrorCode(); }';
+		$started = microtime(true);
+		exec(escapeshellarg(PHP_BINARY) . ' -d xdebug.mode=off -d memory_limit=64M -r ' . escapeshellarg($code) . ' 2>&1', $output, $status);
+		$this->assertSame($expected, implode("\n", $output));
+		$this->assertSame(0, $status);
+		$this->assertLessThan(20, microtime(true) - $started);
+	}
+
+	public static function events(): array
+	{
+		$event = fn (string $lines, string $count = '1') => 'implode("", array_map(fn ($i) => "BEGIN:VEVENT\nUID:$i\nDTSTART;TZID=America/New_York:19700105T090000\n' . $lines . '\nEND:VEVENT\n", range(1, ' . $count . ')))';
+		$change = '(function () { $text = ""; for ($i = 0; $i < 1900; $i++) { $id = gmdate("Ymd", $i * 86400 * 12); $text .= "BEGIN:VEVENT\nUID:1\nRECURRENCE-ID;RANGE=THISANDFUTURE:{$id}T140000Z\nDTSTART:{$id}T150000Z\nDURATION:P999999D\nEND:VEVENT\n"; } return $text; })()';
+		return [
+			'every second' => [$event('RRULE:FREQ=SECONDLY'), '5000 truncated'],
+			'many, every second' => [$event('RRULE:FREQ=SECONDLY', '10000'), '20000 truncated'],
+			'many long counts' => [$event('RRULE:FREQ=DAILY;COUNT=100000', '10000'), '20000 truncated'],
+			'a second that never comes' => [$event('RRULE:FREQ=SECONDLY;INTERVAL=2;BYSECOND=59', '10000'), '0 truncated'],
+			'a day that never comes' => [$event('RRULE:FREQ=MONTHLY;BYMONTH=2;BYMONTHDAY=30', '10000'), '0'],
+			'every second of the day' => [$event('RRULE:FREQ=YEARLY;BYDAY=MO,TU,WE,TH,FR,SA,SU;BYHOUR=' . implode(',', range(0, 23)) . ';BYMINUTE=' . implode(',', range(0, 59)) . ';BYSECOND=' . implode(',', range(0, 59)) . ';BYSETPOS=' . implode(',', range(1, 366))), '732'],
+			'a length of centuries' => [$event('DURATION:P999999D\nRRULE:FREQ=HOURLY'), '5000 truncated'],
+			'many changes to later occurrences' => [$event('RRULE:FREQ=DAILY') . ' . ' . $change, '5000 truncated'],
+			'a list of dates' => [$event('RDATE:" . str_repeat("20260105T090000Z,", 50000) . "20260105T090000Z'), 'calendar_recurrence_dates_limit'],
+		];
+	}
 }

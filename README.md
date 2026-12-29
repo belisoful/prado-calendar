@@ -1,12 +1,11 @@
 prado-calendar
 ==============
 
-iCalendar (RFC 5545) for PRADO 4.4: read `.ics` files, write them, and publish an
-application's events as a feed that calendar programs subscribe to.
+iCalendar (RFC 5545) for PRADO 4.4: read `.ics` files, write them, publish an application's
+events as a feed that calendar programs subscribe to, and find when recurring events take place.
 
-The package has no dependency beyond PRADO. This release does not expand recurring events into
-occurrences, store calendars, or send invitations; [PLAN.md](PLAN.md) has the order in which
-those come.
+The package has no dependency beyond PRADO. This release does not store calendars or send
+invitations; [PLAN.md](PLAN.md) has the order in which those come.
 
 Installation
 ------------
@@ -117,6 +116,44 @@ foreach ($reader->getProblems() as $problem) {
   display, and check the scheme of a `URL` before making it a link.
 - The package opens no address. To import a calendar from an address a user typed, the
   application has to fetch it, and has to refuse addresses inside its own network.
+
+When events take place
+----------------------
+
+```php
+$zones = new TCalendarTimeZoneResolver('Europe/Berlin');   // where the viewer is
+$sets = TRecurrenceSet::fromCalendar($calendar, $zones);
+$list = TRecurrenceSet::query($sets, $from, $to);          // Unix timestamps
+
+foreach ($list as $occurrence) {
+	echo $occurrence->getStart(), ' ', htmlspecialchars($occurrence->getEvent()->getSummary() ?? '');
+}
+$rows = $list->toRows('Europe/Berlin');                    // arrays for a list or a month view
+$next = $sets[0]->getNextOccurrences(time(), 5);           // the next five of one event
+```
+
+For one event made in code, use `new TRecurrenceSet($event, $zones)`.
+
+- Rules, `RDATE`, `EXDATE`, changed occurrences and `RANGE=THISANDFUTURE` are all applied.
+- Whole days and times without a zone are read in the zone of the resolver.
+- A time that clocks skip moves on: 02:30 becomes 03:30. A time that comes twice is the first.
+- Zones a file defines itself and Windows names such as `W. Europe Standard Time` are understood.
+  An unknown zone is read in the default one and reported.
+- `getProblems()` of a set lists what could not be used, such as a broken rule.
+- **A list can be incomplete.** A rule may ask for an occurrence every second, so the work has
+  limits. Check `$list->getIsTruncated()`; `TRecurrenceLimits` has the numbers.
+- A `CANCELLED` occurrence is listed with its status.
+- A window can be five years long at most, unless the limits say otherwise.
+
+Busy time comes from the same list:
+
+```php
+$calculator = new TFreeBusyCalculator();
+$periods = $calculator->calculate($list, $from, $to);
+$component = $calculator->createComponent($periods, $from, $to);   // a VFREEBUSY
+```
+
+When the list is incomplete, the rest of the window counts as busy.
 
 Development
 -----------

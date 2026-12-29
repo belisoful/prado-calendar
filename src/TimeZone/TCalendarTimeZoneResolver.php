@@ -10,14 +10,23 @@
 
 namespace Belisoful\Prado\Util\Calendar\TimeZone;
 
+use Belisoful\Prado\Util\Calendar\ICal\TICalComponent;
 use Prado\Exceptions\TInvalidDataValueException;
+use Prado\TPropertyValue;
 
 /**
  * TCalendarTimeZoneResolver class.
  *
- * Finds the zone a TZID means: a name of the time zone database in any case, or a longer name
- * that ends in one, such as `/vendor.example/Europe/Berlin`. A TZID it does not know is read
- * in the default zone and is listed by {@see getUnresolved}.
+ * Finds the zone a TZID means. It is, in this order:
+ *
+ * 1. a name of the time zone database in any case,
+ * 2. a longer name that ends in one, such as `/vendor.example/Europe/Berlin`,
+ * 3. a VTIMEZONE of the calendar given to {@see withCalendar},
+ * 4. a Windows name, such as `W. Europe Standard Time`.
+ *
+ * The database comes before the VTIMEZONE because exported copies of a zone are often out of
+ * date. {@see setPreferEmbedded PreferEmbedded} turns that around. Any other TZID is read in the
+ * default zone and is listed by {@see getUnresolved}.
  *
  * @author Brad Anderson <belisoful@icloud.com>
  * @since 0.1.0
@@ -49,6 +58,14 @@ class TCalendarTimeZoneResolver
 	/** @var array<string, true> */
 	private array $_unresolved = [];
 
+	/** @var array<string, TICalComponent> the VTIMEZONE components by TZID. */
+	private array $_components = [];
+
+	/** @var array<string, ?TEmbeddedTimeZone> the zones made from them; null for one that is unusable. */
+	private array $_embedded = [];
+
+	private bool $_preferEmbedded = false;
+
 	/**
 	 * @param ICalendarTimeZone|string $default the zone of dates, floating times and unknown TZIDs.
 	 * @throws TInvalidDataValueException when the database has no such zone.
@@ -73,13 +90,72 @@ class TCalendarTimeZoneResolver
 	public function resolve(string $id): ICalendarTimeZone
 	{
 		if (!isset($this->_zones[$id])) {
-			$name = self::findName($id);
-			if ($name === null) {
+			$zone = $this->_preferEmbedded ? $this->getEmbeddedZone($id) : null;
+			if ($zone === null && ($name = self::findName($id)) !== null) {
+				$zone = new TSystemTimeZone($name);
+			}
+			$zone ??= $this->getEmbeddedZone($id);
+			if ($zone === null && ($name = self::findWindowsName($id)) !== null) {
+				$zone = new TSystemTimeZone($name);
+			}
+			if ($zone === null) {
 				$this->_unresolved[$id] = true;
 			}
-			$this->_zones[$id] = $name === null ? $this->_default : new TSystemTimeZone($name);
+			$this->_zones[$id] = $zone ?? $this->_default;
 		}
 		return $this->_zones[$id];
+	}
+
+	/**
+	 * Makes a resolver that also knows the VTIMEZONE components of a calendar. Two calendars
+	 * can give one TZID different meanings, so each needs its own resolver.
+	 * @param TICalComponent $calendar the VCALENDAR.
+	 * @return static the resolver, with the default zone and settings of this one.
+	 */
+	public function withCalendar(TICalComponent $calendar): static
+	{
+		$copy = clone $this;
+		$copy->_zones = $copy->_unresolved = $copy->_components = $copy->_embedded = [];
+		foreach ($calendar->getComponents('VTIMEZONE') as $component) {
+			$copy->_components[$component->getText('TZID') ?? ''] ??= $component;
+		}
+		return $copy;
+	}
+
+	/**
+	 * @param string $id a TZID.
+	 * @return ?TEmbeddedTimeZone the zone the calendar defines for it, or null when it defines none or its definition is unusable.
+	 */
+	public function getEmbeddedZone(string $id): ?TEmbeddedTimeZone
+	{
+		if (!isset($this->_components[$id])) {
+			return null;
+		}
+		if (!array_key_exists($id, $this->_embedded)) {
+			try {
+				$this->_embedded[$id] = new TEmbeddedTimeZone($this->_components[$id]);
+			} catch (TInvalidDataValueException) {
+				$this->_embedded[$id] = null;
+			}
+		}
+		return $this->_embedded[$id];
+	}
+
+	/**
+	 * @return bool whether a VTIMEZONE of the calendar comes before the time zone database. Default false.
+	 */
+	public function getPreferEmbedded(): bool
+	{
+		return $this->_preferEmbedded;
+	}
+
+	/**
+	 * @param bool|string $value whether a VTIMEZONE of the calendar comes before the time zone database.
+	 */
+	public function setPreferEmbedded($value): void
+	{
+		$this->_preferEmbedded = TPropertyValue::ensureBoolean($value);
+		$this->_zones = $this->_unresolved = [];
 	}
 
 	/**
@@ -107,6 +183,18 @@ class TCalendarTimeZoneResolver
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * @param string $id a TZID.
+	 * @return ?string the name of the database zone a Windows zone name stands for, or null.
+	 */
+	public static function findWindowsName(string $id): ?string
+	{
+		if (!preg_match('/^[\x20-\x7E]{1,80}$/D', $id)) {
+			return null;
+		}
+		return self::findSystemName((string) \IntlTimeZone::getIDForWindowsID($id));
 	}
 
 	/**

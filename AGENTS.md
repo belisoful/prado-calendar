@@ -29,8 +29,8 @@ order. All four must pass before code is ready to commit.**
 ```
 src/                       module, event, calendar builder, feed, and the source interface
 src/ICal/                  iCalendar text: reader, splitter, writer, component, property, value types
-src/Recurrence/            the recurrence rule: read, check, build, write
-src/TimeZone/              finding zones, local time to instant, writing a VTIMEZONE
+src/Recurrence/            the recurrence rule, its expansion to local times, and the occurrences of an event
+src/TimeZone/              finding zones, local time to instant, reading and writing a VTIMEZONE
 tests/fixtures/            calendar files the tests read
 config/classes.json        Prado3 short name => FQN, registered by extra.prado.class-map
 config/errorMessages.txt   message code => text, registered by extra.prado.error-messages
@@ -63,11 +63,13 @@ Two more that the checks cannot see:
   and `@since` set to the next release version. Dynamic events (`dy*`) are documented with
   `@method` on the class, because no class declares them.
 
-And three of this package:
+And four of this package:
 
 - Raw values and names that reach `TICalProperty` never contain control characters, so no value
   can start a content line. Only `escape()` and the checked constructors may produce them.
 - Every amount that input controls has a limit. A new one gets a case in `HostileInputTest`.
+- `TRecurrenceRuleExpander` knows no zones, COUNT or UNTIL. They are about instants, which is the
+  work of `TRecurrenceSet`.
 - `TVTimeZoneBuilder` is checked by `VTimeZoneEvaluator`, which must share no code with it.
 
 ## Conventions

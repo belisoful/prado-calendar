@@ -1,7 +1,7 @@
 # prado-calendar: plan
 
 Package `belisoful/prado-calendar`, namespace `Belisoful\Prado\Util\Calendar\`, PHP 8.2+, PRADO 4.4, BSD-3-Clause.
-Status, 2026-12-27: phase 1 is written and its automated checks pass. It has not been tried in Google Calendar, Apple Calendar or Outlook, which section 13 requires. Phases 2 to 5 are plans.
+Status, 2026-12-28: phases 1 and 2 are written and their automated checks pass. A feed has not been tried in Google Calendar, Apple Calendar or Outlook, which section 13 requires of phase 1. Phases 3 to 5 are plans.
 
 RFC statements were read from rfc-editor.org, including the verified errata. Statements about other packages come from reading their working trees. Statements marked *measured* come from scripts run on PHP 8.2.36 with timezone data 2024.2. Limits and speed figures for our own code are proposals until it exists.
 
@@ -505,6 +505,17 @@ Phase 2 is the largest and riskiest. Phases 4 and 5 can change places.
 - PHP takes the second of two equal local times on Lord Howe Island. `TSystemTimeZone` works it out itself, to always take the first.
 - Embedded and Windows zones are left to phase 2. Until then such a TZID is read in the default zone and listed by the resolver.
 - The feed's entity tag ignores `DTSTAMP`, which may be the time of the request.
+
+### Phase 2 as built
+
+- `TRecurrenceSet::fromCalendar()` gives one set for each event of a calendar, and `query()` searches several under common limits. A set can also be made from a `TCalendarEvent`. `getNextOccurrences()` returns a list, so that it can say when it is truncated.
+- Added to the plan: `TEventTiming` (start and length of one `VEVENT`), `TLocalTimeTrait`, `TFreeBusyType`, and the limits `MaxTotalSteps` and `LastYear`.
+- `COUNT` and `UNTIL` are applied by the set, not the expander, because two local times can be one instant.
+- A truncated list says from which instant each event is incomplete. Logging it is left to the module queries of phase 3, and so are the limits as module settings.
+- `BYWEEKNO` without a day takes the weekday of `DTSTART`, as RFC 5545 section 3.3.10 says. php-rrule takes all seven days.
+- php-rrule 3.0.0 numbers weeks wrongly around some New Years: it misses 1 January 2039 in week 52. The tests compare weeks with PHP's own ISO dates instead.
+- Only yearly and monthly rules are accepted in a `VTIMEZONE`.
+- Measured on the development machine, PHP 8.2: a month of a weekly rule begun ten years earlier, 0.07 ms; a month of 1,000 mixed events, 280 ms for 7,800 occurrences. The targets were 1 ms and 300 ms, so the second has little room. A rule with a large `COUNT` is followed from its start: 70 ms for 20,000 days.
 
 ## 14. Risks
 

@@ -22,6 +22,8 @@ use Prado\Exceptions\TInvalidDataValueException;
  */
 class TSystemTimeZone implements ICalendarTimeZone
 {
+	use TLocalTimeTrait;
+
 	private \DateTimeZone $_zone;
 
 	/**
@@ -60,22 +62,5 @@ class TSystemTimeZone implements ICalendarTimeZone
 	public function getOffset(int $timestamp): int
 	{
 		return $this->_zone->getOffset(new \DateTimeImmutable('@' . $timestamp));
-	}
-
-	/**
-	 * @param int $day the days from 1970-01-01 to the local date.
-	 * @param int $second the seconds from local midnight, as the clock shows them.
-	 * @return int seconds since 1970-01-01 UTC.
-	 */
-	public function toTimestamp(int $day, int $second): int
-	{
-		$local = $day * 86400 + $second;
-		// A day is longer than any offset, so these are the offsets on either side of a change.
-		$before = $this->getOffset($local - 86400);
-		if ($this->getOffset($local - $before) === $before) {
-			return $local - $before;
-		}
-		$after = $this->getOffset($local + 86400);
-		return $this->getOffset($local - $after) === $after ? $local - $after : $local - $before;
 	}
 }
