@@ -92,6 +92,8 @@ class TRecurrenceSet
 	/** @var int the work done by the last search. */
 	private int $_steps = 0;
 
+	private ?int $_calendarId = null;
+
 	/**
 	 * @param TCalendarEvent $event the event with its changed occurrences.
 	 * @param ?TCalendarTimeZoneResolver $zones the zones, or null for the system zones with UTC as the default.
@@ -145,6 +147,9 @@ class TRecurrenceSet
 			$left = $limits->getMaxTotalOccurrences() - count($occurrences);
 			$list = $set->search($from, $to, max(0, min($left, $set->_limits->getMaxOccurrences())), max(0, min($steps, $set->_limits->getMaxSteps())));
 			$steps -= $set->_steps;
+			foreach ($list as $occurrence) {
+				$occurrence->setCalendarID($set->_calendarId);
+			}
 			array_push($occurrences, ...$list->toArray());
 			array_push($truncations, ...$list->getTruncations());
 		}
@@ -157,6 +162,25 @@ class TRecurrenceSet
 	public function getEvent(): TCalendarEvent
 	{
 		return $this->event;
+	}
+
+	/**
+	 * @param ?int $value the ID of the stored calendar the event is in, which {@see query} gives
+	 *   to its occurrences.
+	 * @since 0.3.0
+	 */
+	public function setCalendarID(?int $value): void
+	{
+		$this->_calendarId = $value;
+	}
+
+	/**
+	 * @return int the work the last search or {@see getRange} did.
+	 * @since 0.3.0
+	 */
+	public function getSteps(): int
+	{
+		return $this->_steps;
 	}
 
 	/**
@@ -239,10 +263,10 @@ class TRecurrenceSet
 			// Two days more cover every zone.
 			$end = max($end, $this->_until + 172800 + $this->getMaxLength() + $this->getMaxShift());
 		}
-		$steps = 0;
-		$keys = $this->getKeys(self::EARLIEST, null, $this->_limits->getMaxSteps(), $steps, $this->_rule?->getUntil() === null);
+		$this->_steps = 0;
+		$keys = $this->getKeys(self::EARLIEST, null, $this->_limits->getMaxSteps(), $this->_steps, $this->_rule?->getUntil() === null);
 		foreach ($keys as $key => $local) {
-			if (++$steps > $this->_limits->getMaxSteps()) {
+			if (++$this->_steps > $this->_limits->getMaxSteps()) {
 				return [$start, null];
 			}
 			if (!isset($this->_exceptions[$key]) && !isset($this->_overrides[$key])) {

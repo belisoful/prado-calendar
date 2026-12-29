@@ -1,7 +1,7 @@
 # prado-calendar: plan
 
 Package `belisoful/prado-calendar`, namespace `Belisoful\Prado\Util\Calendar\`, PHP 8.2+, PRADO 4.4, BSD-3-Clause.
-Status, 2026-12-28: phases 1 and 2 are written and their automated checks pass. A feed has not been tried in Google Calendar, Apple Calendar or Outlook, which section 13 requires of phase 1. Phases 3 to 5 are plans.
+Status, 2026-12-29: phases 1 to 3 are written and their automated checks pass. A feed has not been tried in Google Calendar, Apple Calendar or Outlook, which section 13 requires of phase 1. Phases 4 and 5 are plans.
 
 RFC statements were read from rfc-editor.org, including the verified errata. Statements about other packages come from reading their working trees. Statements marked *measured* come from scripts run on PHP 8.2.36 with timezone data 2024.2. Limits and speed figures for our own code are proposals until it exists.
 
@@ -333,9 +333,9 @@ Created on first use, as sibling packages do. Names take a configurable prefix. 
 |---|---|---|
 | `id` | key | |
 | `calendar_id` | INTEGER | |
-| `name` | VARCHAR(190) | resource name; unique with `calendar_id` |
+| `name` | VARCHAR(190) | resource name |
 | `uid` | TEXT | incoming UIDs may be long |
-| `uid_hash` | CHAR(64) | SHA-256; unique with `calendar_id` |
+| `name_key`, `uid_key` | CHAR(64) | SHA-256 of the calendar and the name or UID; unique |
 | `component` | VARCHAR(16) | `VEVENT`, `VTODO`, `VJOURNAL` |
 | `data` | MEDIUMTEXT or TEXT | the original text |
 | `etag` | CHAR(64) | SHA-256 of `data` |
@@ -396,7 +396,7 @@ From phase 3, with a store:
 <module id="calendarstore" class="Belisoful\Prado\Util\Calendar\Store\TDbCalendarStore"
 	ConnectionID="db" TablePrefix="app_" />
 <module id="belisoful/prado-calendar" StoreID="calendarstore"
-	DefaultTimeZone="Europe/Berlin" MaxOccurrences="5000" />
+	DefaultTimeZone="Europe/Berlin" RecurrenceLimits.MaxOccurrences="5000" />
 ```
 
 From phases 4 and 5:
@@ -516,6 +516,21 @@ Phase 2 is the largest and riskiest. Phases 4 and 5 can change places.
 - php-rrule 3.0.0 numbers weeks wrongly around some New Years: it misses 1 January 2039 in week 52. The tests compare weeks with PHP's own ISO dates instead.
 - Only yearly and monthly rules are accepted in a `VTIMEZONE`.
 - Measured on the development machine, PHP 8.2: a month of a weekly rule begun ten years earlier, 0.07 ms; a month of 1,000 mixed events, 280 ms for 7,800 occurrences. The targets were 1 ms and 300 ms, so the second has little room. A rule with a large `COUNT` is followed from its start: 70 ms for 20,000 days.
+
+### Phase 3 as built
+
+- `putObject()` takes a `TCalendarObject`, which `TCalendarObject::fromText()` makes and checks, so every store applies the same rules. Section 4 has the earlier form.
+- Added to the plan: `TCalendarStoreTrait`, `TCalendarObjectEventParameter`, `TCalendarShellAction`, and in the interface `getObjects()`, `transact()`, `reindex()` and the feed links.
+- `name_key` and `uid_key` replace `uid_hash`: each is one hash of the calendar and the value. With two columns, PostgreSQL without fresh statistics chose the range index and read the whole calendar for each lookup, so a large first import became slower as it went.
+- Ranges are worked out in UTC and queries are widened by two days, more than two zones can differ. So the zone of a calendar can change without a new index.
+- Finding the last end takes at most 10,000 steps, and an import shares one budget. Beyond that an event counts as unbounded, which costs a query time but never an event.
+- An object is at most 1 MB. A query reads at most `MaxObjects` events and 16 MB of text, and says so when there is more.
+- An event that is imported without a UID gets one made from its content, so importing it again changes nothing. A new `DTSTAMP` or `PRODID` alone is not a change.
+- Being the owner counts only for signed-in users: all other visitors have the same name.
+- Limits are set as `RecurrenceLimits.MaxOccurrences` and `ImportLimits.MaxInputSize`, not as `MaxOccurrences`.
+- The feed still makes the whole calendar to work out its ETag. `change_number` could answer sooner; 1,000 events take 20 to 40 ms, so this waits until it is needed.
+- Deleting a calendar raises no event for each object. Phases 4 and 5 have to clean up their own tables.
+- Measured, PHP 8.2: a month of 1,000 mixed events from the database, 150 ms; an import of 4.5 MB with 28,000 events, 38 MB of memory and 7 s (SQLite), 13 s (MySQL) or 26 s (PostgreSQL).
 
 ## 14. Risks
 

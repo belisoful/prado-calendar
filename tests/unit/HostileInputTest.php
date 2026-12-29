@@ -70,4 +70,34 @@ class HostileInputTest extends PHPUnit\Framework\TestCase
 			'a list of dates' => [$event('RDATE:" . str_repeat("20260105T090000Z,", 50000) . "20260105T090000Z'), 'calendar_recurrence_dates_limit'],
 		];
 	}
+
+	/** @dataProvider imports */
+	public function testImportStaysWithinMemoryAndTime(string $events, string $expected)
+	{
+		$code = 'require ' . var_export(dirname(__DIR__) . '/test_tools/phpunit_bootstrap.php', true) . ';'
+			. '$text = "BEGIN:VCALENDAR\n" . ' . $events . ' . "END:VCALENDAR\n"; $file = tempnam(sys_get_temp_dir(), "cal");'
+			. '$store = new class () extends Belisoful\Prado\Util\Calendar\Store\TDbCalendarStore { public $file; protected function getCustomDbConnection(): ?Prado\Data\TDbConnection { return new Prado\Data\TDbConnection("sqlite:" . $this->file); } };'
+			. '$store->file = $file; $module = new Belisoful\Prado\Util\Calendar\TCalendarModule(); $module->setStore($store);'
+			. '$id = $module->saveCalendar(new Belisoful\Prado\Util\Calendar\Store\TCalendarInfo())->getID();'
+			. 'try { $result = $module->import($id, $text); echo $result->getAdded(), " added ", $result->getRefused(), " refused"; } catch (Prado\Exceptions\TException $e) { echo $e->getErrorCode(); }'
+			. '$store->deactivateDbConnection(true); unlink($file);';
+		$started = microtime(true);
+		exec(escapeshellarg(PHP_BINARY) . ' -d xdebug.mode=off -d memory_limit=64M -r ' . escapeshellarg($code) . ' 2>&1', $output, $status);
+		$this->assertSame($expected, implode("\n", $output));
+		$this->assertSame(0, $status);
+		$this->assertLessThan(40, microtime(true) - $started);
+	}
+
+	public static function imports(): array
+	{
+		$event = fn (string $lines, int $count) => 'implode("", array_map(fn ($i) => "BEGIN:VEVENT\nUID:$i\nDTSTART:20200101T090000Z\n' . $lines . '\nEND:VEVENT\n", range(1, ' . $count . ')))';
+		return [
+			'many events' => [$event('SUMMARY:x', 20000), '20000 added 0 refused'],
+			'many rules that take long to follow' => [$event('RRULE:FREQ=SECONDLY;COUNT=99999', 10000), '10000 added 0 refused'],
+			'large events' => [$event('X-A:" . str_repeat("a", 900000) . "', 5), '5 added 0 refused'],
+			'an event that is too large' => ['"BEGIN:VEVENT\nUID:1\n" . str_repeat("X-A:" . str_repeat("a", 90000) . "\n", 40) . "END:VEVENT\n"', '0 added 1 refused'],
+			'events of nothing' => ['str_repeat("BEGIN:VEVENT\nEND:VEVENT\n", 40000)', '1 added 0 refused'],
+			'too large' => [$event('X-A:" . str_repeat("a", 900000) . "', 7), 'calendar_input_too_large'],
+		];
+	}
 }

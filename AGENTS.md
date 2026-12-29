@@ -27,9 +27,10 @@ order. All four must pass before code is ready to commit.**
 ## Architecture
 
 ```
-src/                       module, event, calendar builder, feed, and the source interface
+src/                       module, event, calendar builder, feed and its links, import, shell action
 src/ICal/                  iCalendar text: reader, splitter, writer, component, property, value types
 src/Recurrence/            the recurrence rule, its expansion to local times, and the occurrences of an event
+src/Store/                 calendars and their objects, in a database or in memory
 src/TimeZone/              finding zones, local time to instant, reading and writing a VTIMEZONE
 tests/fixtures/            calendar files the tests read
 config/classes.json        Prado3 short name => FQN, registered by extra.prado.class-map
@@ -63,13 +64,16 @@ Two more that the checks cannot see:
   and `@since` set to the next release version. Dynamic events (`dy*`) are documented with
   `@method` on the class, because no class declares them.
 
-And four of this package:
+And six of this package:
 
 - Raw values and names that reach `TICalProperty` never contain control characters, so no value
   can start a content line. Only `escape()` and the checked constructors may produce them.
 - Every amount that input controls has a limit. A new one gets a case in `HostileInputTest`.
 - `TRecurrenceRuleExpander` knows no zones, COUNT or UNTIL. They are about instants, which is the
   work of `TRecurrenceSet`.
+- A store checks no permissions and raises no events; `TCalendarModule` does both. The rules for
+  writing are in `TCalendarStoreTrait`, and `CalendarStoreTestCase` runs against every store.
+- The range of a stored object may be too wide, never too narrow, or queries miss events.
 - `TVTimeZoneBuilder` is checked by `VTimeZoneEvaluator`, which must share no code with it.
 
 ## Conventions

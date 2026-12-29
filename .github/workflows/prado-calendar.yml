@@ -13,6 +13,28 @@ jobs:
     name: Extension (PHP ${{ matrix.php-versions }}${{ matrix.dependencies == 'lowest' && ', lowest deps' || '' }})
     runs-on: ubuntu-latest
 
+    # The store tests run on these; without the variables below they are skipped.
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
+          MYSQL_DATABASE: calendar_test
+        ports: ['3306:3306']
+        options: --health-cmd="mysqladmin ping -h 127.0.0.1" --health-interval=5s --health-timeout=5s --health-retries=20
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: calendar_test
+        ports: ['5432:5432']
+        options: --health-cmd="pg_isready" --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      CALENDAR_MYSQL_DSN: mysql:host=127.0.0.1;dbname=calendar_test;charset=utf8mb4
+      CALENDAR_MYSQL_USER: root
+      CALENDAR_PGSQL_DSN: pgsql:host=127.0.0.1;dbname=calendar_test
+      CALENDAR_PGSQL_USER: postgres
+
     strategy:
       fail-fast: false
       matrix:
@@ -32,7 +54,7 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php-versions }}
-          extensions: ctype, dom, intl, json, mbstring, pcre, pdo, pdo_sqlite, sqlite3, spl, zlib
+          extensions: ctype, dom, intl, json, mbstring, pcre, pdo, pdo_mysql, pdo_pgsql, pdo_sqlite, sqlite3, spl, zlib
           tools: cs2pr
           # Xdebug costs a lot of run time, so only the leg that measures coverage gets it.
           coverage: ${{ matrix.php-versions == '8.3' && matrix.dependencies == 'highest' && 'xdebug' || 'none' }}

@@ -336,8 +336,8 @@ class TRecurrenceSetTest extends PHPUnit\Framework\TestCase
 		$rows = TRecurrenceSet::query($sets, self::at('2026-01-01'), self::at('2026-02-01'))->toRows('Europe/Berlin');
 		$berlin = new DateTimeZone('Europe/Berlin');
 		$this->assertEquals([
-			['id' => 'a/20260105T230000Z', 'uid' => 'a', 'title' => 'Late, <b>show</b>', 'location' => null, 'start' => new DateTimeImmutable('2026-01-06 00:00', $berlin), 'end' => new DateTimeImmutable('2026-01-06 02:00', $berlin), 'all_day' => false, 'status' => 'TENTATIVE', 'color' => 'navy', 'url' => 'https://example.com/?a=1'],
-			['id' => 'b', 'uid' => 'b', 'title' => null, 'location' => null, 'start' => new DateTimeImmutable('2026-01-06 00:00', $berlin), 'end' => new DateTimeImmutable('2026-01-08 00:00', $berlin), 'all_day' => true, 'status' => null, 'color' => null, 'url' => null],
+			['id' => 'a/20260105T230000Z', 'uid' => 'a', 'calendar_id' => null, 'title' => 'Late, <b>show</b>', 'location' => null, 'start' => new DateTimeImmutable('2026-01-06 00:00', $berlin), 'end' => new DateTimeImmutable('2026-01-06 02:00', $berlin), 'all_day' => false, 'status' => 'TENTATIVE', 'color' => 'navy', 'url' => 'https://example.com/?a=1'],
+			['id' => 'b', 'uid' => 'b', 'calendar_id' => null, 'title' => null, 'location' => null, 'start' => new DateTimeImmutable('2026-01-06 00:00', $berlin), 'end' => new DateTimeImmutable('2026-01-08 00:00', $berlin), 'all_day' => true, 'status' => null, 'color' => null, 'url' => null],
 		], $rows);
 	}
 

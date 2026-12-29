@@ -45,6 +45,9 @@ use Prado\Web\Services\IFeedContentProvider;
  * | Details of an event that is not public by its CLASS | With {@see setIncludePrivate IncludePrivate}; otherwise only when it is. |
  * | Details of the other events | Unless {@see setBusyOnly BusyOnly}. |
  *
+ * The calendars of an {@see \Belisoful\Prado\Util\Calendar\Store\ICalendarStore} are published by the
+ * calendar module: `SourceID="belisoful/prado-calendar"`. Its secret links decide which one.
+ *
  * An event reduced to its times has {@see setBusyText BusyText} as its title. Tasks and
  * journals that are not public are left out whole, as they block no time.
  *
@@ -164,7 +167,7 @@ class TCalendarFeed extends TApplicationComponent implements IFeedContentProvide
 			$isTime = $name === 'VTIMEZONE' || $name === 'VFREEBUSY';
 			if (!$isTime && ($this->_busyOnly || (!$this->_includePrivate && isset($private[$component->getText('UID') ?? ''])))) {
 				if ($name === 'VEVENT') {
-					$components[] = $this->reduce($component);
+					$components[] = self::reduceEvent($component, $this->_busyText);
 				}
 				continue;
 			}
@@ -182,9 +185,10 @@ class TCalendarFeed extends TApplicationComponent implements IFeedContentProvide
 
 	/**
 	 * @param TICalComponent $event a VEVENT.
+	 * @param string $title the title to give it.
 	 * @return TICalComponent a VEVENT with only its times.
 	 */
-	protected function reduce(TICalComponent $event): TICalComponent
+	public static function reduceEvent(TICalComponent $event, string $title): TICalComponent
 	{
 		$reduced = new TICalComponent('VEVENT');
 		foreach ($event->getProperties() as $property) {
@@ -192,7 +196,7 @@ class TCalendarFeed extends TApplicationComponent implements IFeedContentProvide
 				$reduced->addProperty($property);
 			}
 		}
-		return $reduced->addProperty(TICalProperty::text('SUMMARY', $this->_busyText));
+		return $reduced->addProperty(TICalProperty::text('SUMMARY', $title));
 	}
 
 	/**

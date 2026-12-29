@@ -24,6 +24,8 @@ use Belisoful\Prado\Util\Calendar\TCalendarEvent;
  */
 class TOccurrence
 {
+	private ?int $_calendarId = null;
+
 	/**
 	 * @param TEventTiming $timing the VEVENT that applies.
 	 * @param int $startTimestamp the instant it starts.
@@ -99,6 +101,24 @@ class TOccurrence
 	public function getUid(): string
 	{
 		return ($this->series ?? $this->timing)->getComponent()->getText('UID') ?? '';
+	}
+
+	/**
+	 * @return ?int the ID of the stored calendar the event is in, or null when it is from no store.
+	 * @since 0.3.0
+	 */
+	public function getCalendarID(): ?int
+	{
+		return $this->_calendarId;
+	}
+
+	/**
+	 * @param ?int $value the ID of the stored calendar the event is in.
+	 * @since 0.3.0
+	 */
+	public function setCalendarID(?int $value): void
+	{
+		$this->_calendarId = $value;
 	}
 
 	/**

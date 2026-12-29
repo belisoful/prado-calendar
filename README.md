@@ -2,10 +2,11 @@ prado-calendar
 ==============
 
 iCalendar (RFC 5545) for PRADO 4.4: read `.ics` files, write them, publish an application's
-events as a feed that calendar programs subscribe to, and find when recurring events take place.
+events as a feed that calendar programs subscribe to, find when recurring events take place, and
+keep calendars in a database.
 
-The package has no dependency beyond PRADO. This release does not store calendars or send
-invitations; [PLAN.md](PLAN.md) has the order in which those come.
+The package has no dependency beyond PRADO. This release does not send invitations or
+reminders; [PLAN.md](PLAN.md) has the order in which those come.
 
 Installation
 ------------
@@ -155,8 +156,70 @@ $component = $calculator->createComponent($periods, $from, $to);   // a VFREEBUS
 
 When the list is incomplete, the rest of the window counts as busy.
 
+Stored calendars
+----------------
+
+```xml
+<module id="calendarstore" class="Belisoful\Prado\Util\Calendar\Store\TDbCalendarStore"
+	ConnectionID="db" TablePrefix="app_" />
+<module id="belisoful/prado-calendar" StoreID="calendarstore" DefaultTimeZone="Europe/Berlin" />
+```
+
+SQLite, MySQL and PostgreSQL work, and the tables are made on first use. A MySQL connection needs
+the character set `utf8mb4`. Without a `ConnectionID`, an SQLite file in the runtime path is used.
+
+```php
+$module = $this->getApplication()->getModule('belisoful/prado-calendar');
+
+$calendar = new TCalendarInfo();
+$calendar->setName('Work');
+$calendar->setOwner($this->getUser()->getName());
+$id = $module->saveCalendar($calendar)->getID();
+
+$module->saveEvent($id, $event);
+$rows = $module->getOccurrences([$id], $from, $to, 'Europe/Berlin')->toRows('Europe/Berlin');
+
+$stored = $module->getObject($id, $uid);                          // change an event
+$event = $stored->getEvent();
+$event->setSummary('New title');
+$module->saveEvent($id, $event, $stored->getETag());              // fails if someone was faster
+
+$result = $module->import($id, file_get_contents($file));         // an .ics file
+$text = (new TICalWriter())->write($module->export($id));         // and back
+```
+
+- **Without a `TPermissionsManager` in the application, the module checks no permissions.** With
+  one, signed-in owners may do everything with their calendars, and others need `calendar_read`,
+  `calendar_write` or `calendar_manage`. `TCalendarModule` describes sharing.
+- Importing a file again changes nothing. An event with a known UID replaces the stored one, also
+  when the stored one is newer. One bad event is refused, the others are kept.
+- An import of 28,000 events took between 7 and 26 seconds, depending on the database. Run large
+  ones from cron or a queue. A stopped import can simply be repeated.
+- The size of a whole calendar has no limit here. `OnObjectSaving` can refuse an event, and is the
+  place for a quota.
+- After an update of the time zone database, run `prado-cli calendar/reindex`. With a
+  `TPermissionsManager`, it needs a rule that allows `calendar_shell`.
+
+### Private feed links
+
+```xml
+<feed id="calendar" class="Belisoful\Prado\Util\Calendar\TCalendarFeed" SourceID="belisoful/prado-calendar" />
+```
+
+```php
+$token = $module->createFeedToken($id, TCalendarFeedToken::DETAIL_BUSY, 'Colleagues');
+$path = $this->getRequest()->constructUrl('feed', 'calendar', ['token' => $token->getSecret()], false);
+```
+
+Whoever has the address can read the calendar. A `busy` link shows only when there are events. The
+secret cannot be shown again, as only its hash is stored. `getFeedTokens()` lists the links of a
+calendar and when they were last used; `revokeFeedToken()` ends one.
+
 Development
 -----------
 
 `composer fulltest` runs the full check: compile, code style, static analysis, unit tests.
+The store tests also run on MySQL and PostgreSQL when `CALENDAR_MYSQL_DSN` and
+`CALENDAR_PGSQL_DSN` name a database for tests (`_USER` and `_PASSWORD` go with them), and are
+skipped otherwise.
 See AGENTS.md for the conventions this package holds to.

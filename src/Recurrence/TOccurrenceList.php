@@ -87,6 +87,7 @@ class TOccurrenceList implements \Countable, \IteratorAggregate
 	 * |---|---|
 	 * | `id` | text that is different for each occurrence and stays the same |
 	 * | `uid` | the UID of the event |
+	 * | `calendar_id` | the ID of the stored calendar it is in, or null |
 	 * | `title`, `location` | plain text, or null |
 	 * | `start`, `end` | `DateTimeImmutable` in the zone asked for; the end is not part of it, so whole days end at midnight after the last |
 	 * | `all_day` | whether it lasts whole days |
@@ -97,7 +98,7 @@ class TOccurrenceList implements \Countable, \IteratorAggregate
 	 * The text comes from the calendar, so encode it for display.
 	 * @param string $timeZone the zone to show times in.
 	 * @throws \Prado\Exceptions\TInvalidDataValueException when there is no such zone.
-	 * @return list<array{id: string, uid: string, title: ?string, location: ?string, start: \DateTimeImmutable, end: \DateTimeImmutable, all_day: bool, status: ?string, color: ?string, url: ?string}> the rows.
+	 * @return list<array{id: string, uid: string, calendar_id: ?int, title: ?string, location: ?string, start: \DateTimeImmutable, end: \DateTimeImmutable, all_day: bool, status: ?string, color: ?string, url: ?string}> the rows.
 	 */
 	public function toRows(string $timeZone): array
 	{
@@ -116,9 +117,11 @@ class TOccurrenceList implements \Countable, \IteratorAggregate
 			$status = $component->getText('STATUS');
 			$color = $component->getText('COLOR') ?? '';
 			$url = $component->getProperty('URL')?->getRawValue() ?? '';
+			$calendarId = $occurrence->getCalendarID();
 			$rows[] = [
-				'id' => $occurrence->getUid() . ($recurrenceId === null ? '' : '/' . $recurrenceId),
+				'id' => ($calendarId === null ? '' : $calendarId . '/') . $occurrence->getUid() . ($recurrenceId === null ? '' : '/' . $recurrenceId),
 				'uid' => $occurrence->getUid(),
+				'calendar_id' => $calendarId,
 				'title' => $component->getText('SUMMARY'),
 				'location' => $component->getText('LOCATION'),
 				'start' => $start,
