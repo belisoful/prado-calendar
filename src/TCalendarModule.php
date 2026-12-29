@@ -15,6 +15,11 @@ use Belisoful\Prado\Util\Calendar\ICal\TICalDateTime;
 use Belisoful\Prado\Util\Calendar\ICal\TICalLimits;
 use Belisoful\Prado\Util\Calendar\ICal\TICalProperty;
 use Belisoful\Prado\Util\Calendar\ICal\TICalWriter;
+use Belisoful\Prado\Util\Calendar\Invite\IInvitationTransport;
+use Belisoful\Prado\Util\Calendar\Invite\TInvitationManager;
+use Belisoful\Prado\Util\Calendar\Invite\TInvitationReplyEventParameter;
+use Belisoful\Prado\Util\Calendar\Invite\TInvitationResult;
+use Belisoful\Prado\Util\Calendar\Invite\TItipBuilder;
 use Belisoful\Prado\Util\Calendar\Recurrence\TOccurrenceList;
 use Belisoful\Prado\Util\Calendar\Recurrence\TRecurrenceLimits;
 use Belisoful\Prado\Util\Calendar\Recurrence\TRecurrenceSet;
@@ -32,10 +37,12 @@ use Prado\Security\Permissions\IPermissions;
 use Prado\Security\Permissions\TPermissionEvent;
 use Prado\Security\Permissions\TUserOwnerRule;
 use Prado\Shell\TShellApplication;
+use Prado\TComponent;
 use Prado\TPropertyValue;
 use Prado\Util\Clock\TApplicationClockAwareTrait;
 use Prado\Util\TPluginModule;
 use Prado\Web\THttpRequest;
+use Prado\Xml\TXmlElement;
 use Psr\Http\Message\StreamInterface;
 
 /**
@@ -69,7 +76,7 @@ use Psr\Http\Message\StreamInterface;
  * | Permission | For |
  * |---|---|
  * | `calendar_read` | reading calendars and their events |
- * | `calendar_write` | saving, deleting and importing events |
+ * | `calendar_write` | saving, deleting and importing events, and sending invitations |
  * | `calendar_manage` | making, changing and deleting calendars, and their feed links |
  * | `calendar_shell` | the `calendar` command of prado-cli |
  *
@@ -84,6 +91,16 @@ use Psr\Http\Message\StreamInterface;
  * ## Events
  * OnObjectSaving can refuse an object. OnObjectSaved and OnObjectDeleted come after the change.
  * An import raises the first two for each object. Deleting a whole calendar raises none.
+ *
+ * ## Invitations
+ * {@see TInvitationManager} describes the `<invitations>` element. Saving and importing send
+ * nothing. When an event has attendees, call {@see sendInvitations} after saving it:
+ * ```php
+ * $event->setOrganizer('ann@example.com', 'Ann');
+ * $event->addAttendee('bob@example.net');
+ * $module->saveEvent($id, $event);
+ * $module->sendInvitations($id, $event->getUid(), 'ann@example.com');
+ * ```
  *
  * ## Feeds
  * This module is the {@see ICalendarSource} of the stored calendars. The `token` parameter of
@@ -121,6 +138,8 @@ class TCalendarModule extends TPluginModule implements IPermissions, ICalendarSo
 	private ?TRecurrenceLimits $_recurrenceLimits = null;
 
 	private ?TICalLimits $_importLimits = null;
+
+	private ?TInvitationManager $_invitations = null;
 
 	private string $_busyText = 'Busy';
 
@@ -190,13 +209,68 @@ class TCalendarModule extends TPluginModule implements IPermissions, ICalendarSo
 	}
 
 	/**
-	 * @param null|array<string, mixed>|\Prado\Xml\TXmlElement $config the configuration of the module.
+	 * @param null|array<string, mixed>|TXmlElement $config the configuration of the module.
+	 * @throws TConfigurationException when the transport of the invitations is not an {@see IInvitationTransport}.
 	 * @return void
 	 */
 	public function init($config)
 	{
 		parent::init($config);
+		$this->loadInvitations($config);
 		$this->getApplication()->attachEventHandler('onAuthenticationComplete', [$this, 'registerShellAction']);
+	}
+
+	/**
+	 * Reads the `<invitations>` element. In a PHP configuration it is the key `invitations`, with
+	 * `properties` and `transport`, and the transport has `class` and `properties`.
+	 * @param null|array<string, mixed>|TXmlElement $config the configuration of the module.
+	 * @throws TConfigurationException when the transport is not an {@see IInvitationTransport}.
+	 */
+	private function loadInvitations($config): void
+	{
+		if ($config instanceof TXmlElement) {
+			$element = $config->getElementByTagName('invitations');
+			$properties = $element?->getAttributes()->toArray() ?? [];
+			$transport = $element?->getElementByTagName('transport')?->getAttributes()->toArray();
+			$class = $transport['class'] ?? '';
+			unset($transport['class']);
+		} else {
+			$element = $config['invitations'] ?? null;
+			$properties = $element['properties'] ?? [];
+			$transport = isset($element['transport']) ? $element['transport']['properties'] ?? [] : null;
+			$class = $element['transport']['class'] ?? '';
+		}
+		$this->getInvitations()->setSubProperties($properties);
+		if ($transport !== null) {
+			$type = Prado::usingClass($class);
+			$component = is_string($type) && is_a($type, IInvitationTransport::class, true) ? Prado::createComponent($type) : null;
+			if (!($component instanceof IInvitationTransport)) {
+				throw new TConfigurationException('calendar_invitation_transport_invalid', $class);
+			}
+			if ($component instanceof TComponent) {
+				$component->setSubProperties($transport);
+			}
+			$this->getInvitations()->setTransport($component);
+		}
+	}
+
+	/**
+	 * It checks no permissions; the methods of this module do.
+	 * @return TInvitationManager what sends invitations and takes the answers.
+	 * @since 0.4.0
+	 */
+	public function getInvitations(): TInvitationManager
+	{
+		return $this->_invitations ??= new TInvitationManager($this);
+	}
+
+	/**
+	 * @param TInvitationManager $value what sends invitations and takes the answers.
+	 * @since 0.4.0
+	 */
+	public function setInvitations(TInvitationManager $value): void
+	{
+		$this->_invitations = $value;
 	}
 
 	/**
@@ -435,6 +509,10 @@ class TCalendarModule extends TPluginModule implements IPermissions, ICalendarSo
 	/**
 	 * Adds an event, or replaces the one with its UID. When it changed, its DTSTAMP and
 	 * LAST-MODIFIED become the time of the change.
+	 *
+	 * When the event has an organizer, its SEQUENCE grows as RFC 5546 asks. Answers of attendees
+	 * the event does not have are kept, and when the times change, all have to answer again. This
+	 * sends nothing; {@see sendInvitations} does.
 	 * @param int $calendarId the ID of the calendar.
 	 * @param TCalendarEvent $event the event with its changed occurrences.
 	 * @param ?string $ifMatch the ETag the stored event must have, {@see ICalendarStore::IF_NONE} when there must be none, or null to save in any case.
@@ -451,6 +529,7 @@ class TCalendarModule extends TPluginModule implements IPermissions, ICalendarSo
 		$saved = $store->transact($calendarId, function () use ($store, $calendarId, $event, $components, $ifMatch, &$previous): TCalendarObject {
 			$previous = $store->getObjectByUid($calendarId, $event->getUid());
 			$old = $previous?->getCalendar()->getComponents() ?? [];
+			TItipBuilder::revise($components, array_filter($old, fn (TICalComponent $component) => $component->getName() === 'VEVENT'));
 			$now = TICalProperty::dateTimes('DTSTAMP', TICalDateTime::fromTimestamp($this->getClock()->time()));
 			$writer = new TICalWriter();
 			$plain = fn (array $list) => array_map(fn (TICalComponent $component) => $writer->write((clone $component)->removeProperties('DTSTAMP', 'LAST-MODIFIED')), array_values($list));
@@ -477,6 +556,69 @@ class TCalendarModule extends TPluginModule implements IPermissions, ICalendarSo
 			$this->onObjectSaved(new TCalendarObjectEventParameter($saved, $previous));
 		}
 		return $saved;
+	}
+
+	/**
+	 * Changes the stored text of an object while others cannot. This is for the package itself:
+	 * it checks no permissions.
+	 * @param int $calendarId the ID of the calendar.
+	 * @param string $uid the UID.
+	 * @param \Closure(TICalComponent, TCalendarObject): bool $change changes the VCALENDAR, and tells whether to save it.
+	 * @throws TInvalidOperationException when there is no such object, or a handler refuses the change.
+	 * @return TCalendarObject what is stored.
+	 * @internal
+	 * @since 0.4.0
+	 */
+	public function changeObject(int $calendarId, string $uid, \Closure $change): TCalendarObject
+	{
+		$store = $this->getStore();
+		$previous = null;
+		$saved = $store->transact($calendarId, function () use ($store, $calendarId, $uid, $change, &$previous): TCalendarObject {
+			$previous = $store->getObjectByUid($calendarId, $uid) ?? throw new TInvalidOperationException('calendar_object_unknown', $calendarId);
+			$calendar = $previous->getCalendar();
+			if (!$change($calendar, $previous)) {
+				return $previous;
+			}
+			$object = TCalendarObject::fromText($calendarId, $previous->getName(), (new TICalWriter())->write($calendar), $this->getRecurrenceLimits());
+			$this->raiseSaving($object, $previous);
+			return $store->putObject($object);
+		});
+		if ($previous?->getETag() !== $saved->getETag()) {
+			$this->onObjectSaved(new TCalendarObjectEventParameter($saved, $previous));
+		}
+		return $saved;
+	}
+
+	/**
+	 * Sends invitations, updates and cancellations to the attendees of an event who need one, as
+	 * {@see TInvitationManager} describes. Calling it again sends only what is new or failed.
+	 * @param int $calendarId the ID of the calendar.
+	 * @param string $uid the UID of the event.
+	 * @param ?string $organizer the address of the user for whom it is sent, which must be the organizer of the event; null for the `Organizer` of the invitations.
+	 * @throws TInvalidOperationException when the user may not write to the calendar, or the event cannot be sent.
+	 * @return TInvitationResult who got a message.
+	 * @since 0.4.0
+	 */
+	public function sendInvitations(int $calendarId, string $uid, ?string $organizer = null): TInvitationResult
+	{
+		$this->requireCalendar($calendarId, self::PERM_WRITE);
+		return $this->getInvitations()->send($calendarId, $uid, $organizer);
+	}
+
+	/**
+	 * Marks an event as cancelled and tells the attendees. Do this before {@see deleteObject},
+	 * which tells nobody.
+	 * @param int $calendarId the ID of the calendar.
+	 * @param string $uid the UID of the event.
+	 * @param ?string $organizer the address of the user for whom it is sent, as in {@see sendInvitations}.
+	 * @throws TInvalidOperationException when the user may not write to the calendar, or the event cannot be sent.
+	 * @return TInvitationResult who got a message.
+	 * @since 0.4.0
+	 */
+	public function cancelInvitations(int $calendarId, string $uid, ?string $organizer = null): TInvitationResult
+	{
+		$this->requireCalendar($calendarId, self::PERM_WRITE);
+		return $this->getInvitations()->cancel($calendarId, $uid, $organizer);
 	}
 
 	/**
@@ -631,6 +773,16 @@ class TCalendarModule extends TPluginModule implements IPermissions, ICalendarSo
 	public function onObjectDeleted(TCalendarObjectEventParameter $param): void
 	{
 		$this->raiseEvent('onObjectDeleted', $this, $param);
+	}
+
+	/**
+	 * Raised after an attendee gave a new answer.
+	 * @param TInvitationReplyEventParameter $param the event and the answer.
+	 * @since 0.4.0
+	 */
+	public function onInvitationReplied(TInvitationReplyEventParameter $param): void
+	{
+		$this->raiseEvent('onInvitationReplied', $this, $param);
 	}
 
 	/**

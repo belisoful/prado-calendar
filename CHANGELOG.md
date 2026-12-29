@@ -5,6 +5,22 @@ All notable changes to this package are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.4.0 - unreleased
+
+### Added
+
+- `TCalendarModule::sendInvitations()` and `cancelInvitations()` tell attendees by email what is new
+  for them, with `TEmailInvitationTransport` and `pradosoft/prado-email`.
+- Reply links, answered on the page of `TInvitationReplyService`, and `OnInvitationReplied`.
+- `TCalendarEvent::getAttendeeStatus()` and `readAddress()`.
+- `ICalendarStore` keeps invitations. A store of an application needs `saveInvitation()`,
+  `getInvitation()` and `getInvitations()`.
+
+### Changed
+
+- `TCalendarModule::saveEvent()` raises the SEQUENCE of an event with an organizer when its times,
+  status or attendees change as RFC 5546 describes, and keeps the answers of attendees.
+
 ## 0.3.0 - unreleased
 
 ### Added

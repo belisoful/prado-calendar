@@ -1,7 +1,7 @@
 {
 	"name": "belisoful/prado-calendar",
 	"type": "prado4-extension",
-	"description": "iCalendar (RFC 5545) reading, writing and publishing for PRADO.",
+	"description": "iCalendar (RFC 5545) for PRADO: read, write, publish and store calendars, and invite attendees.",
 	"keywords": [
 		"prado",
 		"framework",

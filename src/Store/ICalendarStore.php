@@ -10,6 +10,7 @@
 
 namespace Belisoful\Prado\Util\Calendar\Store;
 
+use Belisoful\Prado\Util\Calendar\Invite\TInvitation;
 use Belisoful\Prado\Util\Calendar\TCalendarFeedToken;
 use Prado\Exceptions\TInvalidOperationException;
 
@@ -143,4 +144,28 @@ interface ICalendarStore
 	 * @return TCalendarFeedToken[] the links to the calendar, with the revoked ones.
 	 */
 	public function getFeedTokens(int $calendarId): array;
+
+	/**
+	 * Adds an invitation when it has no ID, and otherwise changes it. Call it in {@see transact}.
+	 * @param TInvitation $invitation the invitation.
+	 * @return TInvitation the invitation as it is stored.
+	 * @since 0.4.0
+	 */
+	public function saveInvitation(TInvitation $invitation): TInvitation;
+
+	/**
+	 * @param int $id the ID of an invitation.
+	 * @return ?TInvitation the invitation, or null when there is none.
+	 * @since 0.4.0
+	 */
+	public function getInvitation(int $id): ?TInvitation;
+
+	/**
+	 * An event that is deleted takes its invitations with it.
+	 * @param int $calendarId the ID of the calendar.
+	 * @param string $uid the UID of an event.
+	 * @return TInvitation[] its invitations in the order they were made.
+	 * @since 0.4.0
+	 */
+	public function getInvitations(int $calendarId, string $uid): array;
 }

@@ -10,6 +10,7 @@
 
 namespace Belisoful\Prado\Util\Calendar\Store;
 
+use Belisoful\Prado\Util\Calendar\Invite\TInvitation;
 use Belisoful\Prado\Util\Calendar\TCalendarFeedToken;
 use Prado\Data\TDbCommand;
 use Prado\Data\TDbConnection;
@@ -42,6 +43,7 @@ use Prado\Util\TDbModule;
  * | `calendar` | the calendars |
  * | `calendar_object` | the objects, with their iCalendar text |
  * | `calendar_feed_token` | the feed links |
+ * | `calendar_invitation` | what the attendees of events were told |
  *
  * The tables are made when they are missing, unless {@see setAutoCreateTables AutoCreateTables} is false.
  *
@@ -87,6 +89,15 @@ class TDbCalendarStore extends TDbModule implements ICalendarStore
 			],
 			'unique' => ['token_hash'],
 			'indexes' => ['calendar' => 'calendar_id'],
+		],
+		'calendar_invitation' => [
+			'columns' => [
+				'calendar_id' => 'INTEGER NOT NULL', 'uid' => 'TEXT NOT NULL', 'uid_key' => 'CHAR(64) NOT NULL', 'email' => 'VARCHAR(254) NOT NULL', 'email_key' => 'CHAR(64) NOT NULL',
+				'salt' => 'CHAR(32) NOT NULL', 'sequence' => 'INTEGER NOT NULL', 'digest' => 'VARCHAR(64) NOT NULL', 'parts' => 'TEXT NOT NULL',
+				'sent' => 'BIGINT', 'replied' => 'BIGINT', 'claimed' => 'BIGINT NOT NULL',
+			],
+			'unique' => ['email_key'],
+			'indexes' => ['calendar' => 'calendar_id', 'uid' => 'uid_key'],
 		],
 	];
 
@@ -202,6 +213,7 @@ class TDbCalendarStore extends TDbModule implements ICalendarStore
 		return $this->transact($id, function () use ($id): bool {
 			$this->execute('DELETE FROM ' . $this->getTableName('calendar_object') . ' WHERE calendar_id = :id', [':id' => $id]);
 			$this->execute('DELETE FROM ' . $this->getTableName('calendar_feed_token') . ' WHERE calendar_id = :id', [':id' => $id]);
+			$this->execute('DELETE FROM ' . $this->getTableName('calendar_invitation') . ' WHERE calendar_id = :id', [':id' => $id]);
 			return $this->execute('DELETE FROM ' . $this->getTableName('calendar') . ' WHERE id = :id', [':id' => $id]) > 0;
 		});
 	}
@@ -365,6 +377,54 @@ class TDbCalendarStore extends TDbModule implements ICalendarStore
 	}
 
 	/**
+	 * Adds an invitation when it has no ID, and otherwise changes it. Call it in {@see transact}.
+	 * @param TInvitation $invitation the invitation.
+	 * @return TInvitation the invitation as it is stored.
+	 * @since 0.4.0
+	 */
+	public function saveInvitation(TInvitation $invitation): TInvitation
+	{
+		$values = [
+			'sequence' => $invitation->getSequence(), 'digest' => $invitation->getDigest(), 'parts' => (string) json_encode($invitation->getParts(), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
+			'sent' => $invitation->getSent(), 'replied' => $invitation->getReplied(), 'claimed' => $invitation->getClaimed(),
+		];
+		$id = $invitation->getID();
+		if ($id === null) {
+			$key = $this->createKey($invitation->getCalendarID(), $invitation->getUid());
+			$id = $this->insert('calendar_invitation', $values + [
+				'calendar_id' => $invitation->getCalendarID(), 'uid' => $invitation->getUid(), 'uid_key' => $key,
+				'email' => $invitation->getEmail(), 'email_key' => hash('sha256', $key . $invitation->getEmail()), 'salt' => $invitation->getSalt(),
+			]);
+		} else {
+			$this->update('calendar_invitation', $id, $values);
+		}
+		return $invitation->withID($id);
+	}
+
+	/**
+	 * @param int $id the ID of an invitation.
+	 * @return ?TInvitation the invitation, or null when there is none.
+	 * @since 0.4.0
+	 */
+	public function getInvitation(int $id): ?TInvitation
+	{
+		$rows = $this->select('calendar_invitation', 'id = :id', [':id' => $id]);
+		return $rows === [] ? null : $this->createInvitation($rows[0]);
+	}
+
+	/**
+	 * An event that is deleted takes its invitations with it.
+	 * @param int $calendarId the ID of the calendar.
+	 * @param string $uid the UID of an event.
+	 * @return TInvitation[] its invitations in the order they were made.
+	 * @since 0.4.0
+	 */
+	public function getInvitations(int $calendarId, string $uid): array
+	{
+		return array_map($this->createInvitation(...), $this->select('calendar_invitation', 'uid_key = :key', [':key' => $this->createKey($calendarId, $uid)]));
+	}
+
+	/**
 	 * @param TCalendarObject $object the object.
 	 * @param ?TCalendarObject $existing the object it replaces, or null.
 	 * @return TCalendarObject the object as it is stored.
@@ -397,6 +457,7 @@ class TDbCalendarStore extends TDbModule implements ICalendarStore
 	protected function removeObject(TCalendarObject $object): void
 	{
 		$this->execute('DELETE FROM ' . $this->getTableName('calendar_object') . ' WHERE id = :id', [':id' => $object->getID()]);
+		$this->execute('DELETE FROM ' . $this->getTableName('calendar_invitation') . ' WHERE uid_key = :key', [':key' => $this->createKey($object->getCalendarID(), $object->getUid())]);
 		$this->_locked[$object->getCalendarID()] = true;
 	}
 
@@ -475,6 +536,29 @@ class TDbCalendarStore extends TDbModule implements ICalendarStore
 			(int) $row['created'],
 			$time($row['last_used']),
 			$time($row['revoked']),
+			(int) $row['id']
+		);
+	}
+
+	/**
+	 * @param array<string, mixed> $row a row.
+	 * @return TInvitation its invitation.
+	 */
+	private function createInvitation(array $row): TInvitation
+	{
+		$time = fn (mixed $value) => $value === null || $value === '' ? null : (int) $value;
+		$parts = json_decode((string) $row['parts'], true);
+		return new TInvitation(
+			(int) $row['calendar_id'],
+			(string) $row['uid'],
+			(string) $row['email'],
+			(string) $row['salt'],
+			(int) $row['sequence'],
+			(string) $row['digest'],
+			is_array($parts) ? array_values(array_map(strval(...), $parts)) : [],
+			$time($row['sent']),
+			$time($row['replied']),
+			(int) $row['claimed'],
 			(int) $row['id']
 		);
 	}

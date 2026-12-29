@@ -2,11 +2,11 @@ prado-calendar
 ==============
 
 iCalendar (RFC 5545) for PRADO 4.4: read `.ics` files, write them, publish an application's
-events as a feed that calendar programs subscribe to, find when recurring events take place, and
-keep calendars in a database.
+events as a feed that calendar programs subscribe to, find when recurring events take place,
+keep calendars in a database, and invite people to events by email.
 
-The package has no dependency beyond PRADO. This release does not send invitations or
-reminders; [PLAN.md](PLAN.md) has the order in which those come.
+The package has no dependency beyond PRADO; only invitations by email need
+`pradosoft/prado-email`. This release does not send reminders; [PLAN.md](PLAN.md) has what comes next.
 
 Installation
 ------------
@@ -214,6 +214,48 @@ $path = $this->getRequest()->constructUrl('feed', 'calendar', ['token' => $token
 Whoever has the address can read the calendar. A `busy` link shows only when there are events. The
 secret cannot be shown again, as only its hash is stored. `getFeedTokens()` lists the links of a
 calendar and when they were last used; `revokeFeedToken()` ends one.
+
+Invitations
+-----------
+
+```xml
+<modules>
+	<module id="email" class="Prado\Email\TEmailModule" From="Calendar &lt;calendar@example.com&gt;"> ... </module>
+	<module id="belisoful/prado-calendar" StoreID="calendarstore">
+		<invitations ReplyUrl="https://www.example.com/index.php?invitation=reply">
+			<transport class="Belisoful\Prado\Util\Calendar\Invite\TEmailInvitationTransport" EmailModuleID="email" />
+		</invitations>
+	</module>
+</modules>
+<services>
+	<service id="invitation" class="Belisoful\Prado\Util\Calendar\Invite\TInvitationReplyService" />
+</services>
+```
+
+```php
+$event->setOrganizer('ann@example.com', 'Ann');
+$event->addAttendee('bob@example.net', 'Bob');
+$module->saveEvent($id, $event);                                     // sends nothing
+$result = $module->sendInvitations($id, $event->getUid(), 'ann@example.com');
+
+$module->getObject($id, $uid)->getEvent()->getAttendeeStatus('bob@example.net');   // ACCEPTED
+$module->cancelInvitations($id, $uid, 'ann@example.com');            // before deleting the event
+```
+
+- Call `sendInvitations()` after any change. It sends only to those for whom something changed, and
+  again to those whose last email failed (`$result->getFailed()`).
+- **The last argument is the address of the user who is signed in.** It has to be the organizer
+  of the event, so nobody can send an imported event in the name of somebody else.
+- The email has a link to a page with buttons to accept or decline. An answer is saved in the event
+  and raises `OnInvitationReplied`. When the time changes, everybody has to answer again.
+- **Answers given with the buttons of a mail program go to the organizer by email and do not
+  reach the calendar.** Only answers by the link do.
+- Whoever has a link can answer with it. Links are made from the validation key of the security
+  manager; when the application sets none, PRADO keeps a random one in the runtime path.
+- Attendees see each other, unless `ShowAttendees` is false. `MaxAttendees` is 200.
+- With many attendees, let the email module queue its emails, so the request does not wait.
+- The version of `prado-email` needs `TEmailMessage::addAlternative()`.
+- For another way to send, write an `IInvitationTransport`.
 
 Development
 -----------

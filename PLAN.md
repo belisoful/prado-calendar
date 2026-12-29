@@ -1,7 +1,7 @@
 # prado-calendar: plan
 
 Package `belisoful/prado-calendar`, namespace `Belisoful\Prado\Util\Calendar\`, PHP 8.2+, PRADO 4.4, BSD-3-Clause.
-Status, 2026-12-29: phases 1 to 3 are written and their automated checks pass. A feed has not been tried in Google Calendar, Apple Calendar or Outlook, which section 13 requires of phase 1. Phases 4 and 5 are plans.
+Status, 2026-12-29: phases 1 to 4 are written and their automated checks pass. A feed (phase 1) and an invitation (phase 4) have not been tried in Google Calendar, Apple Calendar and Outlook, which section 13 requires. Phase 5 is a plan.
 
 RFC statements were read from rfc-editor.org, including the verified errata. Statements about other packages come from reading their working trees. Statements marked *measured* come from scripts run on PHP 8.2.36 with timezone data 2024.2. Limits and speed figures for our own code are proposals until it exists.
 
@@ -221,8 +221,11 @@ interface ICalendarSource {
 | Type | Responsibility |
 |---|---|
 | `TItipMessage` | Method, sender, recipient, calendar. |
-| `TItipBuilder` | Compares old and new event; returns the `REQUEST` and `CANCEL` messages needed. |
-| `TItipProcessor` | Checks an incoming message and applies a `REPLY`. |
+| `TItipBuilder` | Compares the event with what an attendee was told; makes the `REQUEST` and `CANCEL` needed. |
+| `TInvitationManager` | Sends, remembers, makes reply links and takes answers. |
+| `TInvitation`, `TInvitationResult`, `TInvitationDetails` | What an attendee was told; who got a message; what a person reads. |
+| `TInvitationReplyService` | The page of a reply link. |
+| `TItipProcessor` (phase 5) | Checks an incoming message and applies a `REPLY`. |
 | `IInvitationTransport` ★ | `send(TItipMessage $message): bool` |
 | `TEmailInvitationTransport` | Uses a configured `TEmailModule` by composition, so its class loads without `prado-email`. |
 | `TCalendarReminderTask` | Finds due reminders and raises `onReminderDue`. |
@@ -349,7 +352,7 @@ Index `(calendar_id, first_start, last_end)`. The range query is `first_start <=
 
 **`calendar_feed_token`** (phase 3): `id`, `calendar_id`, `token_hash` CHAR(64) unique, `detail` (`full` or `busy`), `label`, `created`, `last_used`, `revoked`.
 
-**`calendar_attendee`** (phase 4): `object_id`, `recurrence_key`, `email`, `partstat`, `reply_sequence`, `reply_dtstamp`, `sent_sequence`, `token_hash`. RFC 5546 section 2.1.5 requires keeping the sequence and time of each last reply, so late messages can be discarded.
+**`calendar_invitation`** (phase 4): `calendar_id`, `uid`, `uid_key`, `email`, `email_key` (unique), `salt`, `sequence`, `digest`, `parts`, `sent`, `replied`, `claimed`. The answer itself is the PARTSTAT in the event. Phase 5 adds the sequence and time of mailed replies: RFC 5546 section 2.1.5 requires keeping the sequence and time of each last reply, so late messages can be discarded.
 
 **`calendar_reminder`** (phase 5): `object_id`, `recurrence_key`, `alarm_key`, `due`, `claimed_until`, `sent`. Unique on the first three, so a reminder is recorded once. Filled 48 hours ahead by the cron task.
 
@@ -403,8 +406,9 @@ From phases 4 and 5:
 
 ```xml
 <module id="belisoful/prado-calendar" StoreID="calendarstore">
-	<invitations class="Belisoful\Prado\Util\Calendar\Invite\TEmailInvitationTransport"
-		EmailModuleID="email" Organizer="calendar@example.com" />
+	<invitations ReplyUrl="https://www.example.com/index.php?invitation=reply">
+		<transport class="Belisoful\Prado\Util\Calendar\Invite\TEmailInvitationTransport" EmailModuleID="email" />
+	</invitations>
 	<reminders CronID="cron" Schedule="* * * * *" />
 </module>
 ```
@@ -427,7 +431,7 @@ Mail programs show accept and decline buttons when the calendar is a `text/calen
 - `TEmailMimeBuilder::getContent()` puts only plain text and HTML in `multipart/alternative`.
 - `TEmailFile` refuses a MIME type with parameters.
 
-It needs a small `addAlternative(content, type, parameters)` that also survives its stored queue. The user approved adding it. That repository has uncommitted work from another session, so nothing has been changed there yet. `applyDefaults()` also sets the message's user to the current user, so the transport must set it.
+It needed a small `addAlternative(content, type, parameters)` that also survives its stored queue. That now exists on its branch `feature/alternative-parts`, which is not in its `main` yet.
 
 ### Replies
 
@@ -531,6 +535,19 @@ Phase 2 is the largest and riskiest. Phases 4 and 5 can change places.
 - The feed still makes the whole calendar to work out its ETag. `change_number` could answer sooner; 1,000 events take 20 to 40 ms, so this waits until it is needed.
 - Deleting a calendar raises no event for each object. Phases 4 and 5 have to clean up their own tables.
 - Measured, PHP 8.2: a month of 1,000 mixed events from the database, 150 ms; an import of 4.5 MB with 28,000 events, 38 MB of memory and 7 s (SQLite), 13 s (MySQL) or 26 s (PostgreSQL).
+
+### Phase 4 as built
+
+- Sending compares the event with what each attendee was told, not an old event with a new one. So it can be repeated after a failure, after several changes, or by two processes, and sends each thing once. A process that dies while sending blocks its attendees for 15 minutes.
+- Saving never sends. The application calls `sendInvitations()` with the address of its user, which must be that of the organizer.
+- SEQUENCE is one number for an event with all its changed occurrences, and grows on saving. RFC 5546 section 3.2.5 asks for a new one also when a single attendee is taken off.
+- An occurrence that is cancelled, or that an attendee of the series is not invited to, is an EXDATE in the message to that attendee. So one message says all.
+- A change of `RANGE=THISANDFUTURE` that leaves out an attendee of the series cannot be told that way, and is not told.
+- Reply links are a MAC of a random salt in the database with the key of the security manager, instead of a stored hash. So all emails to an attendee have the same link, and it stays valid.
+- An answer by link counts for all occurrences the attendee is invited to.
+- When a new time is changed back before it was sent, those who had answered are asked again.
+- The mail program's own buttons send a REPLY to the organizer. Phase 5 has to read it.
+- Measured, PHP 8.2: messages to 200 attendees about a series with 1,900 changed occurrences, 4 s and 9 MB without sending. sabre/vobject finds no problem in the messages and applies them.
 
 ## 14. Risks
 

@@ -60,7 +60,7 @@ abstract class DbCalendarStoreTestCase extends CalendarStoreTestCase
 			while ($connection->getCurrentTransaction() !== null) {
 				$connection->rollback();
 			}
-			foreach (['calendar', 'calendar_object', 'calendar_feed_token'] as $table) {
+			foreach (['calendar', 'calendar_object', 'calendar_feed_token', 'calendar_invitation'] as $table) {
 				$connection->createCommand("DROP TABLE IF EXISTS {$this->prefix}{$table}")->execute();
 			}
 		}

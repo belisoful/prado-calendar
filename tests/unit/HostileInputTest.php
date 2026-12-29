@@ -14,11 +14,11 @@ class HostileInputTest extends PHPUnit\Framework\TestCase
 			. 'try { $reader = new Belisoful\Prado\Util\Calendar\ICal\\' . $class . '();'
 			. '$n = $reader instanceof Belisoful\Prado\Util\Calendar\ICal\TICalReader ? count($reader->read($text)->getComponents()) : iterator_count($reader->split($text));'
 			. 'echo "read ", $n, " problems ", $reader->getProblemCount(); } catch (Prado\Exceptions\TException $e) { echo $e->getErrorCode(); }';
-		$started = microtime(true);
+		$started = self::getCpuTime(1);
 		exec(escapeshellarg(PHP_BINARY) . ' -d xdebug.mode=off -d memory_limit=64M -r ' . escapeshellarg($code) . ' 2>&1', $output, $status);
 		$this->assertSame($expected, implode("\n", $output));
 		$this->assertSame(0, $status);
-		$this->assertLessThan(20, microtime(true) - $started);
+		$this->assertLessThan(20, self::getCpuTime(1) - $started);
 	}
 
 	public static function inputs(): array
@@ -47,11 +47,11 @@ class HostileInputTest extends PHPUnit\Framework\TestCase
 			. 'try { $sets = Belisoful\Prado\Util\Calendar\Recurrence\TRecurrenceSet::fromCalendar((new Belisoful\Prado\Util\Calendar\ICal\TICalReader())->read($text));'
 			. '$list = Belisoful\Prado\Util\Calendar\Recurrence\TRecurrenceSet::query($sets, $from, $from + 366 * 86400);'
 			. 'echo count($list), $list->getIsTruncated() ? " truncated" : ""; } catch (Prado\Exceptions\TException $e) { echo $e->getErrorCode(); }';
-		$started = microtime(true);
+		$started = self::getCpuTime(1);
 		exec(escapeshellarg(PHP_BINARY) . ' -d xdebug.mode=off -d memory_limit=64M -r ' . escapeshellarg($code) . ' 2>&1', $output, $status);
 		$this->assertSame($expected, implode("\n", $output));
 		$this->assertSame(0, $status);
-		$this->assertLessThan(20, microtime(true) - $started);
+		$this->assertLessThan(20, self::getCpuTime(1) - $started);
 	}
 
 	public static function events(): array
@@ -81,11 +81,11 @@ class HostileInputTest extends PHPUnit\Framework\TestCase
 			. '$id = $module->saveCalendar(new Belisoful\Prado\Util\Calendar\Store\TCalendarInfo())->getID();'
 			. 'try { $result = $module->import($id, $text); echo $result->getAdded(), " added ", $result->getRefused(), " refused"; } catch (Prado\Exceptions\TException $e) { echo $e->getErrorCode(); }'
 			. '$store->deactivateDbConnection(true); unlink($file);';
-		$started = microtime(true);
+		$started = self::getCpuTime(1);
 		exec(escapeshellarg(PHP_BINARY) . ' -d xdebug.mode=off -d memory_limit=64M -r ' . escapeshellarg($code) . ' 2>&1', $output, $status);
 		$this->assertSame($expected, implode("\n", $output));
 		$this->assertSame(0, $status);
-		$this->assertLessThan(40, microtime(true) - $started);
+		$this->assertLessThan(40, self::getCpuTime(1) - $started);
 	}
 
 	public static function imports(): array
@@ -99,5 +99,44 @@ class HostileInputTest extends PHPUnit\Framework\TestCase
 			'events of nothing' => ['str_repeat("BEGIN:VEVENT\nEND:VEVENT\n", 40000)', '1 added 0 refused'],
 			'too large' => [$event('X-A:" . str_repeat("a", 900000) . "', 7), 'calendar_input_too_large'],
 		];
+	}
+
+	public function testInvitationsOfALargeEvent()
+	{
+		$occurrences = implode('', array_map(fn (int $i) => "BEGIN:VEVENT\nUID:u\nORGANIZER:mailto:a@x.org\nDTSTART:" . ($date = gmdate('Ymd', 1600000000 + $i * 86400)) . "T090000Z\nRECURRENCE-ID:{$date}T090000Z\nEND:VEVENT\n", range(1, 1500)));
+		$attendees = implode('', array_map(fn (int $i) => "ATTENDEE:mailto:u{$i}@x.org\n", range(1, 450)));
+		$module = new Belisoful\Prado\Util\Calendar\TCalendarModule();
+		$module->setStore(new Belisoful\Prado\Util\Calendar\Store\TMemoryCalendarStore());
+		$transport = new class () implements Belisoful\Prado\Util\Calendar\Invite\IInvitationTransport {
+			public int $count = 0;
+
+			public function send(Belisoful\Prado\Util\Calendar\Invite\TItipMessage $message): bool
+			{
+				$this->count++;
+				return true;
+			}
+		};
+		$module->getInvitations()->setTransport($transport);
+		$id = $module->saveCalendar(new Belisoful\Prado\Util\Calendar\Store\TCalendarInfo())->getID();
+		$text = fn (string $attendees) => "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:u\nORGANIZER:mailto:a@x.org\nDTSTART:20200101T090000Z\nRRULE:FREQ=DAILY\n{$attendees}END:VEVENT\n{$occurrences}END:VCALENDAR\n";
+		$module->import($id, $text($attendees));
+		$started = self::getCpuTime(0);
+		try {
+			$module->sendInvitations($id, 'u', 'a@x.org');
+			$this->fail('too many attendees');
+		} catch (Prado\Exceptions\TInvalidOperationException $e) {
+			$this->assertSame('calendar_invitation_attendees_limit', $e->getErrorCode());
+		}
+		$this->assertSame(0, $transport->count);
+		$module->import($id, $text(substr($attendees, 0, (int) strpos($attendees, 'ATTENDEE:mailto:u201@'))));
+		$this->assertCount(200, $module->sendInvitations($id, 'u', 'a@x.org')->getInvited());
+		$this->assertLessThan(30, self::getCpuTime(0) - $started);
+	}
+
+	/** The seconds of processor time, which do not depend on what else the computer does: of this process with 0, of those it ran with 1. */
+	private static function getCpuTime(int $mode): float
+	{
+		$usage = getrusage($mode);
+		return $usage['ru_utime.tv_sec'] + $usage['ru_stime.tv_sec'] + ($usage['ru_utime.tv_usec'] + $usage['ru_stime.tv_usec']) / 1000000;
 	}
 }

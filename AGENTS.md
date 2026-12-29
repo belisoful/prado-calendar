@@ -29,6 +29,7 @@ order. All four must pass before code is ready to commit.**
 ```
 src/                       module, event, calendar builder, feed and its links, import, shell action
 src/ICal/                  iCalendar text: reader, splitter, writer, component, property, value types
+src/Invite/                messages to attendees, what they were told, and their answers
 src/Recurrence/            the recurrence rule, its expansion to local times, and the occurrences of an event
 src/Store/                 calendars and their objects, in a database or in memory
 src/TimeZone/              finding zones, local time to instant, reading and writing a VTIMEZONE
@@ -37,7 +38,7 @@ config/classes.json        Prado3 short name => FQN, registered by extra.prado.c
 config/errorMessages.txt   message code => text, registered by extra.prado.error-messages
 tests/unit/Package/        the package standard checks, inherited by every extension
 tests/integration/         installs the package into a throwaway consumer and checks the wiring
-tests/test_tools/          phpunit and phpstan bootstraps, the coverage floor check
+tests/test_tools/          phpunit and phpstan bootstraps, the coverage floor check, a stand-in for prado-email
 agents/                    working files for coding agents
 ```
 
@@ -64,7 +65,7 @@ Two more that the checks cannot see:
   and `@since` set to the next release version. Dynamic events (`dy*`) are documented with
   `@method` on the class, because no class declares them.
 
-And six of this package:
+And eight of this package:
 
 - Raw values and names that reach `TICalProperty` never contain control characters, so no value
   can start a content line. Only `escape()` and the checked constructors may produce them.
@@ -74,6 +75,9 @@ And six of this package:
 - A store checks no permissions and raises no events; `TCalendarModule` does both. The rules for
   writing are in `TCalendarStoreTrait`, and `CalendarStoreTestCase` runs against every store.
 - The range of a stored object may be too wide, never too narrow, or queries miss events.
+- Only `sendInvitations()` and `cancelInvitations()` send anything. Saving, importing and
+  answering never do, and only the organizer of an event can be the one who sends.
+- Opening a reply link changes nothing, as programs that check mail open links.
 - `TVTimeZoneBuilder` is checked by `VTimeZoneEvaluator`, which must share no code with it.
 
 ## Conventions

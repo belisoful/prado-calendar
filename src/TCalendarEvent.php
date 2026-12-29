@@ -523,8 +523,8 @@ class TCalendarEvent extends TComponent
 	 */
 	public function getOrganizer(): ?string
 	{
-		$value = $this->_component->getProperty('ORGANIZER')?->getRawValue();
-		return $value === null ? null : self::getAddress($value);
+		$property = $this->_component->getProperty('ORGANIZER');
+		return $property === null ? null : self::readAddress($property);
 	}
 
 	/**
@@ -546,7 +546,23 @@ class TCalendarEvent extends TComponent
 	 */
 	public function getAttendees(): array
 	{
-		return array_map(fn (TICalProperty $property) => self::getAddress($property->getRawValue()), $this->_component->getProperties('ATTENDEE'));
+		return array_map(self::readAddress(...), $this->_component->getProperties('ATTENDEE'));
+	}
+
+	/**
+	 * @param string $email the email address of an attendee, in any case.
+	 * @return ?string the answer: NEEDS-ACTION, ACCEPTED, TENTATIVE, DECLINED or another value of the file; null when the event does not list the attendee.
+	 * @since 0.4.0
+	 */
+	public function getAttendeeStatus(string $email): ?string
+	{
+		$email = mb_strtolower($email, 'UTF-8');
+		foreach ($this->_component->getProperties('ATTENDEE') as $property) {
+			if (mb_strtolower(self::readAddress($property), 'UTF-8') === $email) {
+				return strtoupper($property->getParameter('PARTSTAT') ?? 'NEEDS-ACTION');
+			}
+		}
+		return null;
 	}
 
 	/**
@@ -707,11 +723,13 @@ class TCalendarEvent extends TComponent
 	}
 
 	/**
-	 * @param string $value a calendar user address.
+	 * @param TICalProperty $property an ORGANIZER or ATTENDEE.
 	 * @return string the email address, or the value when it is not a `mailto` address.
+	 * @since 0.4.0
 	 */
-	private static function getAddress(string $value): string
+	public static function readAddress(TICalProperty $property): string
 	{
+		$value = $property->getRawValue();
 		return strncasecmp($value, 'mailto:', 7) === 0 ? mb_scrub(rawurldecode(substr($value, 7)), 'UTF-8') : mb_scrub($value, 'UTF-8');
 	}
 }

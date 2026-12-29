@@ -1,5 +1,6 @@
 <?php
 
+use Belisoful\Prado\Util\Calendar\Invite\TInvitation;
 use Belisoful\Prado\Util\Calendar\Store\ICalendarStore;
 use Belisoful\Prado\Util\Calendar\Store\TCalendarInfo;
 use Belisoful\Prado\Util\Calendar\Store\TCalendarObject;
@@ -291,5 +292,46 @@ abstract class CalendarStoreTestCase extends PHPUnit\Framework\TestCase
 		$this->assertSame([200, 300], [$tokens[0]->getLastUsed(), $tokens[0]->getRevoked()]);
 		$this->assertNull($this->store->getFeedToken($token->getSecret()));
 		$this->assertSame([], $this->store->getFeedTokens($id + 1000));
+	}
+
+	public function testInvitations()
+	{
+		$id = $this->addCalendar()->getID();
+		$other = $this->addCalendar()->getID();
+		$this->add($id, 'a');
+		$this->add($id, 'b');
+		$new = TInvitation::create($id, 'a', 'Bób@Example.com');
+		$bob = $this->store->transact($id, fn () => $this->store->saveInvitation($new));
+		$this->assertSame('bób@example.com', $bob->getEmail());
+		$this->assertEquals($bob, $this->store->getInvitation($bob->getID()));
+		$part = 'RECURRENCE-ID;TZID="a:b/ü":20270111T090000';
+		$bob = $this->store->saveInvitation($bob->withClaim(5)->withMessage(3, str_repeat('f', 64), ['', $part], self::NOW, null)->withReply(self::NOW + 1));
+		$found = $this->store->getInvitation($bob->getID());
+		$this->assertEquals($bob, $found);
+		$this->assertSame([3, ['', $part], self::NOW, self::NOW + 1, 0], [$found->getSequence(), $found->getParts(), $found->getSent(), $found->getReplied(), $found->getClaimed()]);
+		$eve = $this->store->saveInvitation(TInvitation::create($id, 'a', 'eve@example.com'));
+		$kept = $this->store->saveInvitation(TInvitation::create($id, 'b', 'bob@example.com'));
+		$this->store->saveInvitation(TInvitation::create($other, 'a', 'bob@example.com'));
+		$this->assertEquals([$bob, $eve], $this->store->getInvitations($id, 'a'));
+		$this->assertNull($this->store->getInvitation(2147483647));
+		$this->store->deleteObject($id, TCalendarObject::createName('a'));
+		$this->assertSame([], $this->store->getInvitations($id, 'a'));
+		$this->assertEquals([$kept], $this->store->getInvitations($id, 'b'));
+		$this->assertCount(1, $this->store->getInvitations($other, 'a'));
+		$this->store->deleteCalendar($id);
+		$this->assertNull($this->store->getInvitation($kept->getID()));
+	}
+
+	public function testInvitationsAreUndoneWithTheRest()
+	{
+		$id = $this->addCalendar()->getID();
+		try {
+			$this->store->transact($id, function () use ($id) {
+				$this->store->saveInvitation(TInvitation::create($id, 'a', 'bob@example.com'));
+				throw new RuntimeException('stop');
+			});
+		} catch (RuntimeException) {
+		}
+		$this->assertSame([], $this->store->getInvitations($id, 'a'));
 	}
 }

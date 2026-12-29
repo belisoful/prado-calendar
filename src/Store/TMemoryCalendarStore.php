@@ -10,6 +10,7 @@
 
 namespace Belisoful\Prado\Util\Calendar\Store;
 
+use Belisoful\Prado\Util\Calendar\Invite\TInvitation;
 use Belisoful\Prado\Util\Calendar\TCalendarFeedToken;
 use Prado\Exceptions\TException;
 use Prado\Exceptions\TInvalidOperationException;
@@ -41,6 +42,9 @@ class TMemoryCalendarStore extends TModule implements ICalendarStore
 
 	/** @var array<int, TCalendarFeedToken> */
 	private array $_tokens = [];
+
+	/** @var array<int, TInvitation> */
+	private array $_invitations = [];
 
 	private int $_lastId = 0;
 
@@ -92,6 +96,7 @@ class TMemoryCalendarStore extends TModule implements ICalendarStore
 		$exists = isset($this->_calendars[$id]);
 		unset($this->_calendars[$id], $this->_objects[$id], $this->_names[$id]);
 		$this->_tokens = array_filter($this->_tokens, fn (TCalendarFeedToken $token) => $token->getCalendarID() !== $id);
+		$this->_invitations = array_filter($this->_invitations, fn (TInvitation $invitation) => $invitation->getCalendarID() !== $id);
 		return $exists;
 	}
 
@@ -161,11 +166,11 @@ class TMemoryCalendarStore extends TModule implements ICalendarStore
 		if (!isset($this->_calendars[$calendarId])) {
 			throw new TInvalidOperationException('calendar_unknown', $calendarId);
 		}
-		$backup = [$this->_calendars, $this->_objects, $this->_names, $this->_tokens];
+		$backup = [$this->_calendars, $this->_objects, $this->_names, $this->_tokens, $this->_invitations];
 		try {
 			return $work();
 		} catch (\Throwable $e) {
-			[$this->_calendars, $this->_objects, $this->_names, $this->_tokens] = $backup;
+			[$this->_calendars, $this->_objects, $this->_names, $this->_tokens, $this->_invitations] = $backup;
 			throw $e;
 		}
 	}
@@ -229,6 +234,40 @@ class TMemoryCalendarStore extends TModule implements ICalendarStore
 	}
 
 	/**
+	 * Adds an invitation when it has no ID, and otherwise changes it. Call it in {@see transact}.
+	 * @param TInvitation $invitation the invitation.
+	 * @return TInvitation the invitation as it is stored.
+	 * @since 0.4.0
+	 */
+	public function saveInvitation(TInvitation $invitation): TInvitation
+	{
+		$invitation = $invitation->withID($invitation->getID() ?? ++$this->_lastId);
+		return $this->_invitations[(int) $invitation->getID()] = $invitation;
+	}
+
+	/**
+	 * @param int $id the ID of an invitation.
+	 * @return ?TInvitation the invitation, or null when there is none.
+	 * @since 0.4.0
+	 */
+	public function getInvitation(int $id): ?TInvitation
+	{
+		return $this->_invitations[$id] ?? null;
+	}
+
+	/**
+	 * An event that is deleted takes its invitations with it.
+	 * @param int $calendarId the ID of the calendar.
+	 * @param string $uid the UID of an event.
+	 * @return TInvitation[] its invitations in the order they were made.
+	 * @since 0.4.0
+	 */
+	public function getInvitations(int $calendarId, string $uid): array
+	{
+		return array_values(array_filter($this->_invitations, fn (TInvitation $invitation) => $invitation->getCalendarID() === $calendarId && $invitation->getUid() === $uid));
+	}
+
+	/**
 	 * @param TCalendarObject $object the object.
 	 * @param ?TCalendarObject $existing the object it replaces, or null.
 	 * @return TCalendarObject the object as it is stored.
@@ -254,6 +293,7 @@ class TMemoryCalendarStore extends TModule implements ICalendarStore
 	{
 		$id = $object->getCalendarID();
 		unset($this->_objects[$id][$object->getName()], $this->_names[$id][$object->getUid()]);
+		$this->_invitations = array_diff_key($this->_invitations, array_flip(array_map(fn (TInvitation $invitation) => (int) $invitation->getID(), $this->getInvitations($id, $object->getUid()))));
 		$this->raiseChangeNumber($id, $this->getClock()->time());
 	}
 
