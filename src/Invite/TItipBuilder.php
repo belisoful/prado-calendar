@@ -337,10 +337,11 @@ class TItipBuilder
 	 * @param TICalComponent $calendar the VCALENDAR, which is changed.
 	 * @param string $email the address of the attendee.
 	 * @param string $status the answer.
+	 * @param ?TICalComponent $only the VEVENT of the calendar it is for, or null for all.
 	 */
-	public static function answer(TICalComponent $calendar, string $email, string $status): void
+	public static function answer(TICalComponent $calendar, string $email, string $status, ?TICalComponent $only = null): void
 	{
-		foreach ($calendar->getComponents('VEVENT') as $event) {
+		foreach ($only === null ? $calendar->getComponents('VEVENT') : [$only] as $event) {
 			$attendees = $event->getProperties('ATTENDEE');
 			$event->removeProperties('ATTENDEE');
 			foreach ($attendees as $attendee) {

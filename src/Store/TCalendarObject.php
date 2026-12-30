@@ -72,6 +72,8 @@ class TCalendarObject
 	 * @param ?int $id the ID, or null when it is not stored.
 	 * @param int $created when it was stored.
 	 * @param int $updated when it last changed.
+	 * @param int $reminded until when its reminders were handled.
+	 * @param int $nextReminder when to look for its reminders again; 0 for as soon as possible, {@see UNBOUNDED} for never.
 	 */
 	public function __construct(
 		private readonly int $calendarId,
@@ -87,7 +89,9 @@ class TCalendarObject
 		private readonly int $dtStamp = 0,
 		private readonly ?int $id = null,
 		private readonly int $created = 0,
-		private readonly int $updated = 0
+		private readonly int $updated = 0,
+		private readonly int $reminded = 0,
+		private readonly int $nextReminder = 0
 	) {
 	}
 
@@ -210,7 +214,7 @@ class TCalendarObject
 	 */
 	public function withStorage(int $id, int $created, int $updated): self
 	{
-		return $this->copy($this->name, $id, $created, $updated);
+		return $this->copy(['id' => $id, 'created' => $created, 'updated' => $updated]);
 	}
 
 	/**
@@ -219,34 +223,38 @@ class TCalendarObject
 	 */
 	public function withName(string $name): self
 	{
-		return $this->copy($name, null, 0, 0);
+		return $this->copy(['name' => $name, 'id' => null, 'created' => 0, 'updated' => 0]);
 	}
 
 	/**
-	 * @param string $name the resource name.
-	 * @param ?int $id the ID.
-	 * @param int $created when it was stored.
-	 * @param int $updated when it last changed.
+	 * @param int $reminded until when its reminders were handled.
+	 * @param int $next when to look for them again.
+	 * @return self a copy with these times.
+	 * @since 0.5.0
+	 */
+	public function withReminders(int $reminded, int $next): self
+	{
+		return $this->copy(['reminded' => $reminded, 'nextReminder' => $next]);
+	}
+
+	/**
+	 * @return bool whether it is an event with alarms.
+	 * @since 0.5.0
+	 */
+	public function getHasAlarms(): bool
+	{
+		return $this->componentName === 'VEVENT' && stripos($this->data, 'BEGIN:VALARM') !== false;
+	}
+
+	/**
+	 * @param array<string, null|int|string> $values the arguments of the constructor to change.
 	 * @return self a copy with these values.
 	 */
-	private function copy(string $name, ?int $id, int $created, int $updated): self
+	private function copy(array $values): self
 	{
-		$object = new self(
-			$this->calendarId,
-			$name,
-			$this->uid,
-			$this->componentName,
-			$this->data,
-			$this->firstStart,
-			$this->lastEnd,
-			$this->isRecurring,
-			$this->summary,
-			$this->sequence,
-			$this->dtStamp,
-			$id,
-			$created,
-			$updated
-		);
+		$properties = get_object_vars($this);
+		unset($properties['_calendar'], $properties['_steps']);
+		$object = new self(...$values + $properties);
 		$object->_calendar = $this->_calendar;
 		return $object;
 	}
@@ -369,6 +377,24 @@ class TCalendarObject
 	public function getUpdated(): int
 	{
 		return $this->updated;
+	}
+
+	/**
+	 * @return int until when its reminders were handled.
+	 * @since 0.5.0
+	 */
+	public function getReminded(): int
+	{
+		return $this->reminded;
+	}
+
+	/**
+	 * @return int when to look for its reminders again; 0 for as soon as possible, {@see UNBOUNDED} for never.
+	 * @since 0.5.0
+	 */
+	public function getNextReminder(): int
+	{
+		return $this->nextReminder;
 	}
 
 	/**

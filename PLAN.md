@@ -1,7 +1,7 @@
 # prado-calendar: plan
 
 Package `belisoful/prado-calendar`, namespace `Belisoful\Prado\Util\Calendar\`, PHP 8.2+, PRADO 4.4, BSD-3-Clause.
-Status, 2026-12-29: phases 1 to 4 are written and their automated checks pass. A feed (phase 1) and an invitation (phase 4) have not been tried in Google Calendar, Apple Calendar and Outlook, which section 13 requires. Phase 5 is a plan.
+Status, 2026-12-29: phases 1 to 5 are written and their automated checks pass. A feed (phase 1), an invitation (phase 4) and a mailed answer (phase 5) have not been tried with Google Calendar, Apple Calendar and Outlook, which section 13 requires.
 
 RFC statements were read from rfc-editor.org, including the verified errata. Statements about other packages come from reading their working trees. Statements marked *measured* come from scripts run on PHP 8.2.36 with timezone data 2024.2. Limits and speed figures for our own code are proposals until it exists.
 
@@ -25,7 +25,7 @@ In scope, across all phases:
 - Recurrence: `RRULE`, `RDATE` (including periods), `EXDATE`, `RECURRENCE-ID` overrides, `RANGE=THISANDFUTURE`.
 - Time zones: IANA names, embedded `VTIMEZONE`, Windows names, floating and all-day values.
 - An event store with range queries, import, subscribe feeds and free/busy.
-- Invitations: outgoing `REQUEST` and `CANCEL`; later, incoming `REPLY`.
+- Invitations: outgoing `REQUEST` and `CANCEL`; incoming `REPLY`.
 - Reminders, handed to the application or to `prado-notifications`.
 
 Out of scope:
@@ -216,7 +216,7 @@ interface ICalendarSource {
 }
 ```
 
-### `Invite\` and `Cron\`
+### `Invite\`, `Reminder\` and `Cron\`
 
 | Type | Responsibility |
 |---|---|
@@ -225,10 +225,13 @@ interface ICalendarSource {
 | `TInvitationManager` | Sends, remembers, makes reply links and takes answers. |
 | `TInvitation`, `TInvitationResult`, `TInvitationDetails` | What an attendee was told; who got a message; what a person reads. |
 | `TInvitationReplyService` | The page of a reply link. |
-| `TItipProcessor` (phase 5) | Checks an incoming message and applies a `REPLY`. |
+| `TItipProcessor`, `TReplyOutcome` | Checks an incoming message and applies a `REPLY`, or holds it. |
+| `TItipReply`, `TItipMailReader` | One answer; finds the calendar and the addresses in a mail. |
 | `IInvitationTransport` ★ | `send(TItipMessage $message): bool` |
 | `TEmailInvitationTransport` | Uses a configured `TEmailModule` by composition, so its class loads without `prado-email`. |
-| `TCalendarReminderTask` | Finds due reminders and raises `onReminderDue`. |
+| `TReminderPlanner` | Which reminders of an event are due, and when to look at it again. |
+| `TReminderManager`, `TReminder` | Stores due reminders and hands each to one process. |
+| `TCalendarReminderTask`, `TCalendarReplyTask` | The cron tasks. |
 
 ## 5. Recurrence expansion
 
@@ -352,9 +355,9 @@ Index `(calendar_id, first_start, last_end)`. The range query is `first_start <=
 
 **`calendar_feed_token`** (phase 3): `id`, `calendar_id`, `token_hash` CHAR(64) unique, `detail` (`full` or `busy`), `label`, `created`, `last_used`, `revoked`.
 
-**`calendar_invitation`** (phase 4): `calendar_id`, `uid`, `uid_key`, `email`, `email_key` (unique), `salt`, `sequence`, `digest`, `parts`, `sent`, `replied`, `claimed`. The answer itself is the PARTSTAT in the event. Phase 5 adds the sequence and time of mailed replies: RFC 5546 section 2.1.5 requires keeping the sequence and time of each last reply, so late messages can be discarded.
+**`calendar_invitation`** (phase 4): `calendar_id`, `uid`, `uid_key`, `email`, `email_key` (unique), `salt`, `sequence`, `digest`, `parts`, `sent`, `replied`, `claimed`. The answer itself is the PARTSTAT in the event. `reply_sequence` and `reply_stamp` (phase 5) are those of the last mailed reply: RFC 5546 section 2.1.5 requires keeping the sequence and time of each last reply, so late messages can be discarded.
 
-**`calendar_reminder`** (phase 5): `object_id`, `recurrence_key`, `alarm_key`, `due`, `claimed_until`, `sent`. Unique on the first three, so a reminder is recorded once. Filled 48 hours ahead by the cron task.
+**`calendar_reminder`** (phase 5): `calendar_id`, `uid`, `uid_key`, `reminder_key` (unique), `starts`, `due`, `message`, `claimed`. Holds only reminders that are due and not yet handled. `calendar_object` has `reminded` (handled until) and `next_reminder` (when to look again; indexed), and `calendar` has `reminders`.
 
 **Why not one row per occurrence:** unbounded rules need a horizon and a job to extend it, and a rule change rewrites many rows. If measurement shows range queries are too slow, an occurrence cache can be added without changing `ICalendarStore`.
 
@@ -406,10 +409,14 @@ From phases 4 and 5:
 
 ```xml
 <module id="belisoful/prado-calendar" StoreID="calendarstore">
-	<invitations ReplyUrl="https://www.example.com/index.php?invitation=reply">
+	<invitations ReplyUrl="https://www.example.com/index.php?invitation=reply" ReplyAddress="calendar+*@example.com">
 		<transport class="Belisoful\Prado\Util\Calendar\Invite\TEmailInvitationTransport" EmailModuleID="email" />
 	</invitations>
-	<reminders CronID="cron" Schedule="* * * * *" />
+	<reminders MaxDelay="3600" />
+</module>
+<module id="cron" class="Prado\Util\Cron\TCronModule">
+	<job Name="reminders" Schedule="* * * * *" Task="Belisoful\Prado\Util\Calendar\Cron\TCalendarReminderTask" />
+	<job Name="replies" Schedule="* * * * *" Task="Belisoful\Prado\Util\Calendar\Cron\TCalendarReplyTask" Dsn="imaps://..." />
 </module>
 ```
 
@@ -419,24 +426,24 @@ From phases 4 and 5:
 |---|---|
 | `TCalendarView` (pradosoft/prado#1403) | **There:** the grid, keyboard use, accessibility, paging, templates, multi-day bars. **Here:** `TOccurrenceList::toRows($timeZone)` with id, title, start, end, all-day, colour and URL. The control should bind by field names, like other data-bound controls, so neither needs the other. The issue does not yet mention multi-day events, all-day events or a display zone; it needs all three. |
 | `TDatePicker` | Unrelated. It is an input control for one date. |
-| `prado-email` | Needs one addition, below. |
-| `prado-notifications` | Optional. Its plan has `notify(type, recipients, data, options)`. On `onReminderDue` we call it with one `DedupeKey` per occurrence and alarm, or raise `fxNotify` when it is not installed. |
+| `prado-email` | Needed one addition, below. |
+| `prado-notifications` | Optional. Its plan has `notify(type, recipients, data, options)`. After `onReminderDue` we raise `fxNotify` with the same fields and one `DedupeKey` per occurrence and time. It has no code yet, so nothing calls it directly. |
 | `prado-queue` | Optional. An invitation job is one recipient and one message, carrying ids only, matching its published contract. |
 | `prado-webdav` | Used only by the later `prado-caldav`. |
 
 ### Invitations and `prado-email`
 
-Mail programs show accept and decline buttons when the calendar is a `text/calendar; method=REQUEST` alternative to the message text, and RFC 6047 requires the `method` parameter. Today `prado-email` cannot write that:
+Mail programs show accept and decline buttons when the calendar is a `text/calendar; method=REQUEST` alternative to the message text, and RFC 6047 requires the `method` parameter. When this was planned, `prado-email` could not write that:
 
 - `TEmailMimeBuilder::getContent()` puts only plain text and HTML in `multipart/alternative`.
 - `TEmailFile` refuses a MIME type with parameters.
 
-It needed a small `addAlternative(content, type, parameters)` that also survives its stored queue. That now exists on its branch `feature/alternative-parts`, which is not in its `main` yet.
+It needed a small `addAlternative(content, type, parameters)` that also survives its stored queue. That is now in its `main`, not yet in a release.
 
 ### Replies
 
 - **Signed links first (phase 4).** Each invitation has a personal link to a small page. The answer is saved by a button press, never by opening the link, because mail scanners open links.
-- **Mailbox replies later (phase 5).** `TImapMailbox` can fetch them, but `prado-email` has no general MIME reader, only helpers in the bounce parser.
+- **Mailbox replies (phase 5).** `TImapMailbox` fetches them. `prado-email` has no general MIME reader, so `TItipMailReader` is a small one of our own.
 - A `From` address is easy to forge. A mailed `REPLY` is applied automatically only if it carries the attendee's secret, in a tagged reply address. Others are held for the organizer to confirm.
 - Incoming `REQUEST` and `CANCEL` are never applied automatically.
 - Replies older than the last by sequence, then time, are discarded.
@@ -546,8 +553,21 @@ Phase 2 is the largest and riskiest. Phases 4 and 5 can change places.
 - Reply links are a MAC of a random salt in the database with the key of the security manager, instead of a stored hash. So all emails to an attendee have the same link, and it stays valid.
 - An answer by link counts for all occurrences the attendee is invited to.
 - When a new time is changed back before it was sent, those who had answered are asked again.
-- The mail program's own buttons send a REPLY to the organizer. Phase 5 has to read it.
+- The mail program's own buttons send a REPLY to the organizer. Phase 5 reads it.
 - Measured, PHP 8.2: messages to 200 attendees about a series with 1,900 changed occurrences, 4 s and 9 MB without sending. sabre/vobject finds no problem in the messages and applies them.
+
+### Phase 5 as built
+
+- **Reminders are not filled 48 hours ahead.** Each event keeps the time its reminders are handled until and when to look at it again. A changed event then needs no cleaning up, and a run with nothing due is one indexed query.
+- A due reminder is stored in the same transaction that moves the time of its event, so two processes cannot both find it. One process then claims it, tells the handlers, and deletes it.
+- A handler that fails is asked again after 5 minutes, until the reminder is later than `MaxDelay` (1 hour). So a handler can see a reminder twice after a failure, with the same `DedupeKey`.
+- Reminders of events that are over are left out, unless the alarm itself is meant to come after the end.
+- The tasks are jobs of the cron module, like those of `prado-email`, instead of settings in `<reminders>`. A cron module that keeps its tasks in a database is offered them too.
+- Limits: 20 alarms per component, 400 days before the event, 20 reminders per event and run.
+- The secret reply address is the ORGANIZER of the message, because that is where mail programs send answers. Reply-To stays the real organizer.
+- A mailed answer to one occurrence of a series is held, unless that occurrence has its own changes. Applying it would need a new changed occurrence, which the attendees would then be told of.
+- Checked with 4 processes at once: 30 events on SQLite, MySQL and PostgreSQL, and `cron/run` in a real application with `prado-email` reading from a scripted IMAP server. Each reminder came once.
+- Measured, PHP 8.2, 10,000 events: the first look at all of them 5 to 8 s, spread over several runs by `MaxObjects`; a run with nothing due below 2 ms; 12 reminders in about 20 ms.
 
 ## 14. Risks
 

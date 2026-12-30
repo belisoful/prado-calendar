@@ -3,10 +3,10 @@ prado-calendar
 
 iCalendar (RFC 5545) for PRADO 4.4: read `.ics` files, write them, publish an application's
 events as a feed that calendar programs subscribe to, find when recurring events take place,
-keep calendars in a database, and invite people to events by email.
+keep calendars in a database, invite people to events by email, and remind users of events.
 
-The package has no dependency beyond PRADO; only invitations by email need
-`pradosoft/prado-email`. This release does not send reminders; [PLAN.md](PLAN.md) has what comes next.
+The package has no dependency beyond PRADO; only invitations and answers by email need
+`pradosoft/prado-email`.
 
 Installation
 ------------
@@ -248,14 +248,73 @@ $module->cancelInvitations($id, $uid, 'ann@example.com');            // before d
   of the event, so nobody can send an imported event in the name of somebody else.
 - The email has a link to a page with buttons to accept or decline. An answer is saved in the event
   and raises `OnInvitationReplied`. When the time changes, everybody has to answer again.
-- **Answers given with the buttons of a mail program go to the organizer by email and do not
-  reach the calendar.** Only answers by the link do.
+- Answers given with the buttons of a mail program go to the organizer by email. The calendar gets
+  them only with a [mailbox for answers](#answers-by-email).
 - Whoever has a link can answer with it. Links are made from the validation key of the security
   manager; when the application sets none, PRADO keeps a random one in the runtime path.
 - Attendees see each other, unless `ShowAttendees` is false. `MaxAttendees` is 200.
 - With many attendees, let the email module queue its emails, so the request does not wait.
 - The version of `prado-email` needs `TEmailMessage::addAlternative()`.
 - For another way to send, write an `IInvitationTransport`.
+
+### Answers by email
+
+Give the answers a mailbox of their own, on a mail server that delivers `calendar+anything@` to it:
+
+```xml
+<invitations ReplyUrl="..." ReplyAddress="calendar+*@example.com"> ... </invitations>
+```
+
+```xml
+<module id="cron" class="Prado\Util\Cron\TCronModule">
+	<job Name="replies" Schedule="* * * * *" Task="Belisoful\Prado\Util\Calendar\Cron\TCalendarReplyTask"
+		Dsn="imaps://calendar%40example.com:password@imap.example.com/INBOX" />
+</module>
+```
+
+- Each attendee gets an address with a secret in place of the `*`. **A sender is easy to forge, so
+  only an answer that comes to this address, from that attendee, is saved.** It raises
+  `OnInvitationReplied`, as the link does.
+- Mail programs then show this address as the organizer's. People who press "reply" still write to
+  the organizer.
+- `OnReplyHeld` gets every other answer. Show it to the organizer, and call
+  `$module->applyReply($id, $param->getReply())` when they confirm it.
+- An answer for one occurrence of a series is held too, unless that occurrence was changed on its
+  own before. Confirming does not save such an answer.
+- Late answers, and those to an older time of the event, are ignored.
+- The task marks every message of the mailbox as seen, so do not use the inbox of a person.
+
+Reminders
+---------
+
+```xml
+<module id="cron" class="Prado\Util\Cron\TCronModule">
+	<job Name="reminders" Schedule="* * * * *" Task="Belisoful\Prado\Util\Calendar\Cron\TCalendarReminderTask" />
+</module>
+```
+
+```php
+$event->addReminder('PT15M');
+$module->saveEvent($id, $event);
+
+$module->attachEventHandler('onReminderDue', function ($module, $param) {
+	$param->getRecipients();                          // the owner of the calendar; setRecipients() changes it
+	$param->getMessage();                             // what to say
+	$param->getOccurrence()->getStartTimestamp();     // when it takes place
+	$param->setUrl('/calendar/event/...');
+});
+```
+
+- **The package only says that a reminder is due. The application shows or sends it**, in a handler of
+  `OnReminderDue`, or of the global event `fxNotify`, which is raised after it with an array of
+  `type`, `recipients`, `data` and `options`.
+- Any number of cron processes may run at the same time; each reminder is handled by one of them.
+- When a handler throws an exception, the reminder comes again after five minutes, until it is later
+  than `MaxDelay`. `getDedupeKey()` is the same each time, for handlers that already sent something.
+- When cron was down, reminders up to an hour late still come, unless the event is over:
+  `<reminders MaxDelay="3600" />`.
+- Reminders of imported events count too. Those that ask to send email or run a program never do.
+- `TCalendarInfo::setReminders(false)` turns them off for a calendar.
 
 Development
 -----------

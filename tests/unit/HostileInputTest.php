@@ -1,5 +1,7 @@
 <?php
 
+require_once(__DIR__ . '/../test_tools/TestClock.php');
+
 /**
  * Runs the worst inputs in a process with 64 MB of memory and a time limit, because running out
  * of either ends PHP rather than raising an exception.
@@ -15,7 +17,7 @@ class HostileInputTest extends PHPUnit\Framework\TestCase
 			. '$n = $reader instanceof Belisoful\Prado\Util\Calendar\ICal\TICalReader ? count($reader->read($text)->getComponents()) : iterator_count($reader->split($text));'
 			. 'echo "read ", $n, " problems ", $reader->getProblemCount(); } catch (Prado\Exceptions\TException $e) { echo $e->getErrorCode(); }';
 		$started = self::getCpuTime(1);
-		exec(escapeshellarg(PHP_BINARY) . ' -d xdebug.mode=off -d memory_limit=64M -r ' . escapeshellarg($code) . ' 2>&1', $output, $status);
+		exec('XDEBUG_MODE=off ' . escapeshellarg(PHP_BINARY) . ' -d xdebug.mode=off -d memory_limit=64M -r ' . escapeshellarg($code) . ' 2>&1', $output, $status);
 		$this->assertSame($expected, implode("\n", $output));
 		$this->assertSame(0, $status);
 		$this->assertLessThan(20, self::getCpuTime(1) - $started);
@@ -48,7 +50,7 @@ class HostileInputTest extends PHPUnit\Framework\TestCase
 			. '$list = Belisoful\Prado\Util\Calendar\Recurrence\TRecurrenceSet::query($sets, $from, $from + 366 * 86400);'
 			. 'echo count($list), $list->getIsTruncated() ? " truncated" : ""; } catch (Prado\Exceptions\TException $e) { echo $e->getErrorCode(); }';
 		$started = self::getCpuTime(1);
-		exec(escapeshellarg(PHP_BINARY) . ' -d xdebug.mode=off -d memory_limit=64M -r ' . escapeshellarg($code) . ' 2>&1', $output, $status);
+		exec('XDEBUG_MODE=off ' . escapeshellarg(PHP_BINARY) . ' -d xdebug.mode=off -d memory_limit=64M -r ' . escapeshellarg($code) . ' 2>&1', $output, $status);
 		$this->assertSame($expected, implode("\n", $output));
 		$this->assertSame(0, $status);
 		$this->assertLessThan(20, self::getCpuTime(1) - $started);
@@ -82,7 +84,7 @@ class HostileInputTest extends PHPUnit\Framework\TestCase
 			. 'try { $result = $module->import($id, $text); echo $result->getAdded(), " added ", $result->getRefused(), " refused"; } catch (Prado\Exceptions\TException $e) { echo $e->getErrorCode(); }'
 			. '$store->deactivateDbConnection(true); unlink($file);';
 		$started = self::getCpuTime(1);
-		exec(escapeshellarg(PHP_BINARY) . ' -d xdebug.mode=off -d memory_limit=64M -r ' . escapeshellarg($code) . ' 2>&1', $output, $status);
+		exec('XDEBUG_MODE=off ' . escapeshellarg(PHP_BINARY) . ' -d xdebug.mode=off -d memory_limit=64M -r ' . escapeshellarg($code) . ' 2>&1', $output, $status);
 		$this->assertSame($expected, implode("\n", $output));
 		$this->assertSame(0, $status);
 		$this->assertLessThan(40, self::getCpuTime(1) - $started);
@@ -130,7 +132,72 @@ class HostileInputTest extends PHPUnit\Framework\TestCase
 		$this->assertSame(0, $transport->count);
 		$module->import($id, $text(substr($attendees, 0, (int) strpos($attendees, 'ATTENDEE:mailto:u201@'))));
 		$this->assertCount(200, $module->sendInvitations($id, 'u', 'a@x.org')->getInvited());
-		$this->assertLessThan(30, self::getCpuTime(0) - $started);
+		$this->assertLessThan(30 * self::getSlowness(), self::getCpuTime(0) - $started);
+	}
+
+	public static function mails(): array
+	{
+		$head = "Content-Type: multipart/mixed; boundary=b\n\n";
+		$nested = '';
+		for ($i = 0; $i < 3000; $i++) {
+			$nested .= "--b{$i}\nContent-Type: multipart/mixed; boundary=\"b" . ($i + 1) . "\"\n\n";
+		}
+		return [
+			'many parts' => [fn () => $head . str_repeat("--b\n\nx\n", 500000)],
+			'many boundaries that only begin alike' => [fn () => $head . str_repeat("--bx\n", 900000)],
+			'one long line of boundaries' => [fn () => $head . str_repeat('--b', 1500000)],
+			'deep nesting' => [fn () => "Content-Type: multipart/mixed; boundary=b0\n\n" . $nested],
+			'many headers' => [fn () => str_repeat("To: calendar+1-aaaaaaaaaaaaaaaaaaaaaaaaaa@x.org\n", 100000) . "Content-Type: text/calendar\n\nx"],
+			'one folded header' => [fn () => 'To: ' . str_repeat("a\n ", 1500000)],
+			'a header of spaces' => [fn () => 'Content-Type: multipart/mixed;' . str_repeat(' ', 90000) . "\n\nx"],
+			'too large' => [fn () => str_repeat('x', 6000000)],
+			'many answers' => [fn () => "Content-Type: text/calendar\n\nBEGIN:VCALENDAR\nMETHOD:REPLY\n" . str_repeat("BEGIN:VEVENT\nUID:u\nATTENDEE;PARTSTAT=ACCEPTED:mailto:x@x.org\nEND:VEVENT\n", 40000) . "END:VCALENDAR\n"],
+		];
+	}
+
+	#[PHPUnit\Framework\Attributes\DataProvider('mails')]
+	public function testMails(Closure $make)
+	{
+		$module = new Belisoful\Prado\Util\Calendar\TCalendarModule();
+		$module->setStore(new Belisoful\Prado\Util\Calendar\Store\TMemoryCalendarStore());
+		$module->getInvitations()->setReplyAddress('calendar+*@x.org');
+		$held = 0;
+		$module->attachEventHandler('onReplyHeld', function () use (&$held) {
+			$held++;
+		});
+		$started = self::getCpuTime(0);
+		(new Belisoful\Prado\Util\Calendar\Invite\TItipProcessor($module))->process($make());
+		$this->assertLessThanOrEqual(50, $held);
+		$this->assertLessThan(10 * self::getSlowness(), self::getCpuTime(0) - $started);
+	}
+
+	public static function alarms(): array
+	{
+		$alarm = fn (string $trigger, string $more = '') => "BEGIN:VALARM\nACTION:DISPLAY\nTRIGGER:{$trigger}\n{$more}END:VALARM\n";
+		$occurrences = implode('', array_map(fn (int $i) => "BEGIN:VEVENT\nUID:u\nDTSTART:" . ($date = gmdate('Ymd', 1700000000 + $i * 86400)) . "T100000Z\nRECURRENCE-ID:{$date}T090000Z\n" . $alarm("-P{$i}D") . $alarm("-PT{$i}H") . "END:VEVENT\n", range(1, 1900)));
+		return [
+			'an event every second' => ["RRULE:FREQ=SECONDLY\n" . $alarm('PT0S'), ''],
+			'many alarms' => [implode('', array_map(fn (int $i) => $alarm("-PT{$i}M"), range(1, 8000))), ''],
+			'an alarm that repeats without end' => ["RRULE:FREQ=MINUTELY\n" . $alarm('-PT1M', "REPEAT:999999999\nDURATION:PT1S\n"), ''],
+			'alarms of many changed occurrences' => ["RRULE:FREQ=DAILY\n" . $alarm('-PT5M'), $occurrences],
+		];
+	}
+
+	#[PHPUnit\Framework\Attributes\DataProvider('alarms')]
+	public function testAlarms(string $lines, string $occurrences)
+	{
+		$module = new Belisoful\Prado\Util\Calendar\TCalendarModule();
+		$module->setStore($store = new Belisoful\Prado\Util\Calendar\Store\TMemoryCalendarStore());
+		$module->setClock($clock = new TestClock(1735722000));
+		$store->setClock($clock);
+		$id = $module->saveCalendar(new Belisoful\Prado\Util\Calendar\Store\TCalendarInfo())->getID();
+		$this->assertSame(1, $module->import($id, "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:u\nDTSTART:20240101T090000Z\n{$lines}END:VEVENT\n{$occurrences}END:VCALENDAR\n")->getAdded());
+		$started = self::getCpuTime(0);
+		for ($i = 0; $i < 3; $i++) {
+			$clock->time += 60;
+			$this->assertLessThanOrEqual(20, $module->getReminders()->run());
+		}
+		$this->assertLessThan(20 * self::getSlowness(), self::getCpuTime(0) - $started);
 	}
 
 	/** The seconds of processor time, which do not depend on what else the computer does: of this process with 0, of those it ran with 1. */
@@ -138,5 +205,11 @@ class HostileInputTest extends PHPUnit\Framework\TestCase
 	{
 		$usage = getrusage($mode);
 		return $usage['ru_utime.tv_sec'] + $usage['ru_stime.tv_sec'] + ($usage['ru_utime.tv_usec'] + $usage['ru_stime.tv_usec']) / 1000000;
+	}
+
+	/** How much more time this process may take: measuring coverage makes PHP several times slower. */
+	private static function getSlowness(): int
+	{
+		return function_exists('xdebug_info') && in_array('coverage', xdebug_info('mode'), true) ? 5 : 1;
 	}
 }

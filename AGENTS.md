@@ -28,9 +28,11 @@ order. All four must pass before code is ready to commit.**
 
 ```
 src/                       module, event, calendar builder, feed and its links, import, shell action
+src/Cron/                  the cron tasks for reminders and mailed answers
 src/ICal/                  iCalendar text: reader, splitter, writer, component, property, value types
-src/Invite/                messages to attendees, what they were told, and their answers
+src/Invite/                messages to attendees, what they were told, and their answers by link or mail
 src/Recurrence/            the recurrence rule, its expansion to local times, and the occurrences of an event
+src/Reminder/              which reminders are due, and handing each to one process
 src/Store/                 calendars and their objects, in a database or in memory
 src/TimeZone/              finding zones, local time to instant, reading and writing a VTIMEZONE
 tests/fixtures/            calendar files the tests read
@@ -65,7 +67,7 @@ Two more that the checks cannot see:
   and `@since` set to the next release version. Dynamic events (`dy*`) are documented with
   `@method` on the class, because no class declares them.
 
-And eight of this package:
+And ten of this package:
 
 - Raw values and names that reach `TICalProperty` never contain control characters, so no value
   can start a content line. Only `escape()` and the checked constructors may produce them.
@@ -77,6 +79,10 @@ And eight of this package:
 - The range of a stored object may be too wide, never too narrow, or queries miss events.
 - Only `sendInvitations()` and `cancelInvitations()` send anything. Saving, importing and
   answering never do, and only the organizer of an event can be the one who sends.
+- A mailed answer is saved only when it came to the secret address of that attendee, or when the
+  organizer confirmed it. The sender of an email proves nothing.
+- A reminder is stored in the transaction that moves the time its object is handled until, and is
+  deleted only after its handlers are done. Nothing else may keep it from coming twice or not at all.
 - Opening a reply link changes nothing, as programs that check mail open links.
 - `TVTimeZoneBuilder` is checked by `VTimeZoneEvaluator`, which must share no code with it.
 

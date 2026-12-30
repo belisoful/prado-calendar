@@ -34,6 +34,8 @@ class TInvitation
 	 * @param ?int $replied when the attendee answered that message, or null.
 	 * @param int $claimed until when a process is sending a message, or 0.
 	 * @param ?int $id the ID, or null when it is not stored.
+	 * @param int $replySequence the SEQUENCE the last answer was for.
+	 * @param int $replyStamp when the last answer was written, or 0.
 	 */
 	public function __construct(
 		private readonly int $calendarId,
@@ -46,7 +48,9 @@ class TInvitation
 		private readonly ?int $sent = null,
 		private readonly ?int $replied = null,
 		private readonly int $claimed = 0,
-		private readonly ?int $id = null
+		private readonly ?int $id = null,
+		private readonly int $replySequence = 0,
+		private readonly int $replyStamp = 0
 	) {
 	}
 
@@ -181,12 +185,33 @@ class TInvitation
 	}
 
 	/**
+	 * @return int the SEQUENCE the last answer was for.
+	 * @since 0.5.0
+	 */
+	public function getReplySequence(): int
+	{
+		return $this->replySequence;
+	}
+
+	/**
+	 * @return int when the last answer was written, or 0. An older one that arrives later does not count.
+	 * @since 0.5.0
+	 */
+	public function getReplyStamp(): int
+	{
+		return $this->replyStamp;
+	}
+
+	/**
 	 * @param int $time when the attendee answered.
+	 * @param ?int $sequence the SEQUENCE the answer is for, or null for that of the last message.
+	 * @param ?int $stamp when it was written, or null for `$time`.
+	 * @param bool $isWhole whether it is for all the attendee is invited to, not for a single occurrence.
 	 * @return self the changed copy.
 	 */
-	public function withReply(int $time): self
+	public function withReply(int $time, ?int $sequence = null, ?int $stamp = null, bool $isWhole = true): self
 	{
-		return $this->copy(['replied' => $time]);
+		return $this->copy(['replied' => $isWhole ? $time : $this->replied, 'replySequence' => $sequence ?? $this->sequence, 'replyStamp' => $stamp ?? $time]);
 	}
 
 	/**

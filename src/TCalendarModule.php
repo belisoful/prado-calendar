@@ -10,6 +10,8 @@
 
 namespace Belisoful\Prado\Util\Calendar;
 
+use Belisoful\Prado\Util\Calendar\Cron\TCalendarReminderTask;
+use Belisoful\Prado\Util\Calendar\Cron\TCalendarReplyTask;
 use Belisoful\Prado\Util\Calendar\ICal\TICalComponent;
 use Belisoful\Prado\Util\Calendar\ICal\TICalDateTime;
 use Belisoful\Prado\Util\Calendar\ICal\TICalLimits;
@@ -20,9 +22,15 @@ use Belisoful\Prado\Util\Calendar\Invite\TInvitationManager;
 use Belisoful\Prado\Util\Calendar\Invite\TInvitationReplyEventParameter;
 use Belisoful\Prado\Util\Calendar\Invite\TInvitationResult;
 use Belisoful\Prado\Util\Calendar\Invite\TItipBuilder;
+use Belisoful\Prado\Util\Calendar\Invite\TItipProcessor;
+use Belisoful\Prado\Util\Calendar\Invite\TItipReply;
+use Belisoful\Prado\Util\Calendar\Invite\TReplyHeldEventParameter;
+use Belisoful\Prado\Util\Calendar\Invite\TReplyOutcome;
 use Belisoful\Prado\Util\Calendar\Recurrence\TOccurrenceList;
 use Belisoful\Prado\Util\Calendar\Recurrence\TRecurrenceLimits;
 use Belisoful\Prado\Util\Calendar\Recurrence\TRecurrenceSet;
+use Belisoful\Prado\Util\Calendar\Reminder\TReminderEventParameter;
+use Belisoful\Prado\Util\Calendar\Reminder\TReminderManager;
 use Belisoful\Prado\Util\Calendar\Store\ICalendarStore;
 use Belisoful\Prado\Util\Calendar\Store\TCalendarInfo;
 use Belisoful\Prado\Util\Calendar\Store\TCalendarObject;
@@ -38,8 +46,10 @@ use Prado\Security\Permissions\TPermissionEvent;
 use Prado\Security\Permissions\TUserOwnerRule;
 use Prado\Shell\TShellApplication;
 use Prado\TComponent;
+use Prado\TEventParameter;
 use Prado\TPropertyValue;
 use Prado\Util\Clock\TApplicationClockAwareTrait;
+use Prado\Util\Cron\TCronTaskInfo;
 use Prado\Util\TPluginModule;
 use Prado\Web\THttpRequest;
 use Prado\Xml\TXmlElement;
@@ -102,6 +112,11 @@ use Psr\Http\Message\StreamInterface;
  * $module->sendInvitations($id, $event->getUid(), 'ann@example.com');
  * ```
  *
+ * ## Reminders
+ * Run {@see Cron\TCalendarReminderTask} every minute, and handle {@see onReminderDue}. The owner
+ * of a calendar is reminded, unless {@see TCalendarInfo::setReminders Reminders} is off for it.
+ * {@see TReminderManager} describes the `<reminders>` element.
+ *
  * ## Feeds
  * This module is the {@see ICalendarSource} of the stored calendars. The `token` parameter of
  * the address has the secret of a link made with {@see createFeedToken}.
@@ -140,6 +155,8 @@ class TCalendarModule extends TPluginModule implements IPermissions, ICalendarSo
 	private ?TICalLimits $_importLimits = null;
 
 	private ?TInvitationManager $_invitations = null;
+
+	private ?TReminderManager $_reminders = null;
 
 	private string $_busyText = 'Busy';
 
@@ -217,6 +234,7 @@ class TCalendarModule extends TPluginModule implements IPermissions, ICalendarSo
 	{
 		parent::init($config);
 		$this->loadInvitations($config);
+		$this->getReminders()->setSubProperties(($config instanceof TXmlElement ? $config->getElementByTagName('reminders')?->getAttributes()->toArray() : $config['reminders']['properties'] ?? null) ?? []);
 		$this->getApplication()->attachEventHandler('onAuthenticationComplete', [$this, 'registerShellAction']);
 	}
 
@@ -274,6 +292,16 @@ class TCalendarModule extends TPluginModule implements IPermissions, ICalendarSo
 	}
 
 	/**
+	 * It checks no permissions.
+	 * @return TReminderManager what finds and handles the reminders of events.
+	 * @since 0.5.0
+	 */
+	public function getReminders(): TReminderManager
+	{
+		return $this->_reminders ??= new TReminderManager($this);
+	}
+
+	/**
 	 * Adds the `calendar` command in a shell application, when there is a store.
 	 * @param object $sender the application.
 	 * @param mixed $param the parameter of the event.
@@ -284,6 +312,34 @@ class TCalendarModule extends TPluginModule implements IPermissions, ICalendarSo
 		if ($application instanceof TShellApplication && ($this->_storeId !== '' || $this->_store !== null) && $this->dyRegisterShellAction(false) !== true) {
 			$application->addShellActionClass(['class' => TCalendarShellAction::class, 'CalendarModule' => $this]);
 		}
+	}
+
+	/**
+	 * This module offers its cron tasks by a global event.
+	 * @return bool true.
+	 * @since 0.5.0
+	 */
+	public function getAutoGlobalListen()
+	{
+		return true;
+	}
+
+	/**
+	 * Offers the cron tasks of stored calendars, for an application that keeps its tasks in a database.
+	 * @param object $sender the cron module.
+	 * @param mixed $param the parameter of the event.
+	 * @return TCronTaskInfo[] the tasks.
+	 * @since 0.5.0
+	 */
+	public function fxGetCronTaskInfos($sender, $param): array
+	{
+		if ($this->_storeId === '' && $this->_store === null) {
+			return [];
+		}
+		return [
+			new TCronTaskInfo('calendarreminders', TCalendarReminderTask::class, $this->getID(), Prado::localize('Calendar Reminder Task'), Prado::localize('Handles the reminders of events that are due.')),
+			new TCronTaskInfo('calendarreplies', TCalendarReplyTask::class, $this->getID(), Prado::localize('Calendar Reply Task'), Prado::localize('Reads the answers to invitations from a mailbox.')),
+		];
 	}
 
 	/**
@@ -622,6 +678,21 @@ class TCalendarModule extends TPluginModule implements IPermissions, ICalendarSo
 	}
 
 	/**
+	 * Saves an answer that came by mail and that {@see onReplyHeld} was raised for, after the
+	 * organizer has confirmed it.
+	 * @param int $calendarId the ID of the calendar.
+	 * @param TItipReply $reply the answer.
+	 * @throws TInvalidOperationException when the user may not write to the calendar, or the sender was not invited.
+	 * @return TReplyOutcome what became of it. An answer for a single occurrence that has no change of its own is still held.
+	 * @since 0.5.0
+	 */
+	public function applyReply(int $calendarId, TItipReply $reply): TReplyOutcome
+	{
+		$this->requireCalendar($calendarId, self::PERM_WRITE);
+		return (new TItipProcessor($this))->confirm($calendarId, $reply);
+	}
+
+	/**
 	 * Deletes an event, task or journal entry.
 	 * @param int $calendarId the ID of the calendar.
 	 * @param string $uid the UID.
@@ -783,6 +854,52 @@ class TCalendarModule extends TPluginModule implements IPermissions, ICalendarSo
 	public function onInvitationReplied(TInvitationReplyEventParameter $param): void
 	{
 		$this->raiseEvent('onInvitationReplied', $this, $param);
+	}
+
+	/**
+	 * Raised for an answer that came by mail and was not saved, as anybody could have written it,
+	 * or it is for a single occurrence. Tell the organizer, and save it with {@see applyReply}.
+	 * @param TReplyHeldEventParameter $param the answer and why it was held.
+	 * @since 0.5.0
+	 */
+	public function onReplyHeld(TReplyHeldEventParameter $param): void
+	{
+		$this->raiseEvent('onReplyHeld', $this, $param);
+	}
+
+	/**
+	 * Raised when a reminder of an occurrence is due, in a cron task without a user. Afterwards
+	 * the global event `fxNotify` is raised for the recipients, for a package that delivers
+	 * notifications. Its parameter is a {@see TEventParameter} of an array with:
+	 *
+	 * | Key | Value |
+	 * |---|---|
+	 * | `type` | `calendar.reminder` |
+	 * | `recipients` | the names of the users |
+	 * | `data` | `title`, `message`, `location`, `start` and `end` as instants, `allDay`, `timeZone`, `calendar` and `uid` |
+	 * | `options` | `DedupeKey`, and `Url` when a handler set one |
+	 * @param TReminderEventParameter $param the reminder. A handler can change the recipients.
+	 * @since 0.5.0
+	 */
+	public function onReminderDue(TReminderEventParameter $param): void
+	{
+		$this->raiseEvent('onReminderDue', $this, $param);
+		if ($param->getRecipients() === []) {
+			return;
+		}
+		$occurrence = $param->getOccurrence();
+		$event = $occurrence->getEvent();
+		$this->raiseEvent('fxNotify', $this, new TEventParameter([
+			'type' => 'calendar.reminder',
+			'recipients' => $param->getRecipients(),
+			'data' => [
+				'title' => $event->getSummary() ?? '', 'message' => $param->getMessage(), 'location' => $event->getLocation() ?? '',
+				'start' => $occurrence->getStartTimestamp(), 'end' => $occurrence->getEndTimestamp(), 'allDay' => $occurrence->getAllDay(),
+				'timeZone' => $param->getCalendar()->getTimeZone() ?: $this->getDefaultTimeZone(),
+				'calendar' => $param->getObject()->getCalendarID(), 'uid' => $param->getObject()->getUid(),
+			],
+			'options' => ['DedupeKey' => $param->getDedupeKey()] + ($param->getUrl() === '' ? [] : ['Url' => $param->getUrl()]),
+		]));
 	}
 
 	/**

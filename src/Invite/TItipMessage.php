@@ -35,6 +35,7 @@ class TItipMessage
 	 * @param TInvitationDetails $details what a person wants to know.
 	 * @param bool $isUpdate whether the recipient was invited before.
 	 * @param string $replyUrl the address of the page to answer on, or empty.
+	 * @param string $organizer the address of the organizer, for people to write to. The calendar may have a reply address instead.
 	 */
 	public function __construct(
 		private readonly string $method,
@@ -43,7 +44,8 @@ class TItipMessage
 		private readonly TInvitationDetails $details,
 		private readonly bool $isUpdate = false,
 		#[\SensitiveParameter]
-		private readonly string $replyUrl = ''
+		private readonly string $replyUrl = '',
+		private readonly string $organizer = ''
 	) {
 	}
 
@@ -93,5 +95,14 @@ class TItipMessage
 	public function getReplyUrl(): string
 	{
 		return $this->replyUrl;
+	}
+
+	/**
+	 * @return string the address of the organizer. The ORGANIZER of the calendar can be another one, which takes the answers of mail programs.
+	 * @since 0.5.0
+	 */
+	public function getOrganizer(): string
+	{
+		return $this->organizer;
 	}
 }

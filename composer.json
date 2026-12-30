@@ -1,7 +1,7 @@
 {
 	"name": "belisoful/prado-calendar",
 	"type": "prado4-extension",
-	"description": "iCalendar (RFC 5545) for PRADO: read, write, publish and store calendars, and invite attendees.",
+	"description": "iCalendar (RFC 5545) for PRADO: read, write, publish and store calendars, invite attendees, and remind users.",
 	"keywords": [
 		"prado",
 		"framework",
@@ -62,7 +62,10 @@
 		"cs": "vendor/bin/php-cs-fixer fix --dry-run --using-cache=no --diff",
 		"stan": "vendor/bin/phpstan analyse --memory-limit=512M",
 		"unittest": "vendor/bin/phpunit --testsuite unit",
-		"coverage": "vendor/bin/phpunit --testsuite unit --coverage-text --coverage-clover=build/logs/clover.xml",
+		"coverage": [
+			"Composer\\Config::disableProcessTimeout",
+			"vendor/bin/phpunit --testsuite unit --coverage-text --coverage-clover=build/logs/clover.xml"
+		],
 		"integration": "tests/integration/run-install-test.sh",
 		"fulltest": [
 			"@lint",

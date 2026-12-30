@@ -11,6 +11,7 @@
 namespace Belisoful\Prado\Util\Calendar\Store;
 
 use Belisoful\Prado\Util\Calendar\Invite\TInvitation;
+use Belisoful\Prado\Util\Calendar\Reminder\TReminder;
 use Belisoful\Prado\Util\Calendar\TCalendarFeedToken;
 use Prado\Exceptions\TException;
 use Prado\Exceptions\TInvalidOperationException;
@@ -45,6 +46,9 @@ class TMemoryCalendarStore extends TModule implements ICalendarStore
 
 	/** @var array<int, TInvitation> */
 	private array $_invitations = [];
+
+	/** @var array<int, TReminder> the reminders by ID. */
+	private array $_reminders = [];
 
 	private int $_lastId = 0;
 
@@ -82,6 +86,9 @@ class TMemoryCalendarStore extends TModule implements ICalendarStore
 		$now = $this->getClock()->time();
 		$id ??= ++$this->_lastId;
 		$existing = $this->_calendars[$id] ?? null;
+		if ($existing !== null && ($existing->getReminders() !== $calendar->getReminders() || $existing->getTimeZone() !== $calendar->getTimeZone())) {
+			$this->_objects[$id] = array_map(fn (TCalendarObject $object) => $object->getNextReminder() === TCalendarObject::UNBOUNDED ? $object : $object->withReminders($object->getReminded(), 0), $this->_objects[$id] ?? []);
+		}
 		$this->_calendars[$id] = $this->copyCalendar($calendar, new TCalendarInfo($id, ($existing?->getChangeNumber() ?? 0) + 1, $existing?->getCreated() ?? $now, $now));
 		return clone $this->_calendars[$id];
 	}
@@ -97,6 +104,7 @@ class TMemoryCalendarStore extends TModule implements ICalendarStore
 		unset($this->_calendars[$id], $this->_objects[$id], $this->_names[$id]);
 		$this->_tokens = array_filter($this->_tokens, fn (TCalendarFeedToken $token) => $token->getCalendarID() !== $id);
 		$this->_invitations = array_filter($this->_invitations, fn (TInvitation $invitation) => $invitation->getCalendarID() !== $id);
+		$this->_reminders = array_filter($this->_reminders, fn (TReminder $reminder) => $reminder->getCalendarID() !== $id);
 		return $exists;
 	}
 
@@ -166,11 +174,11 @@ class TMemoryCalendarStore extends TModule implements ICalendarStore
 		if (!isset($this->_calendars[$calendarId])) {
 			throw new TInvalidOperationException('calendar_unknown', $calendarId);
 		}
-		$backup = [$this->_calendars, $this->_objects, $this->_names, $this->_tokens, $this->_invitations];
+		$backup = [$this->_calendars, $this->_objects, $this->_names, $this->_tokens, $this->_invitations, $this->_reminders];
 		try {
 			return $work();
 		} catch (\Throwable $e) {
-			[$this->_calendars, $this->_objects, $this->_names, $this->_tokens, $this->_invitations] = $backup;
+			[$this->_calendars, $this->_objects, $this->_names, $this->_tokens, $this->_invitations, $this->_reminders] = $backup;
 			throw $e;
 		}
 	}
@@ -191,7 +199,7 @@ class TMemoryCalendarStore extends TModule implements ICalendarStore
 					continue;
 				}
 				if ([$new->getFirstStart(), $new->getLastEnd()] !== [$object->getFirstStart(), $object->getLastEnd()]) {
-					$this->_objects[$id][$name] = $new->withStorage((int) $object->getID(), $object->getCreated(), $object->getUpdated());
+					$this->_objects[$id][$name] = $new->withStorage((int) $object->getID(), $object->getCreated(), $object->getUpdated())->withReminders($object->getReminded(), $object->getNextReminder());
 					$changed++;
 				}
 			}
@@ -268,6 +276,73 @@ class TMemoryCalendarStore extends TModule implements ICalendarStore
 	}
 
 	/**
+	 * @param int $now the time.
+	 * @param int $limit the most events to give.
+	 * @return list<array{0: int, 1: string}> the ID of the calendar and the UID of each event whose reminders have to be looked at.
+	 * @since 0.5.0
+	 */
+	public function findObjectsToRemind(int $now, int $limit): array
+	{
+		$objects = array_filter(array_merge(...array_map(array_values(...), array_values($this->_objects))), fn (TCalendarObject $object) => $object->getNextReminder() <= $now);
+		usort($objects, fn (TCalendarObject $a, TCalendarObject $b) => [$b->getNextReminder(), $a->getID()] <=> [$a->getNextReminder(), $b->getID()]);
+		return array_map(fn (TCalendarObject $object) => [$object->getCalendarID(), $object->getUid()], array_slice($objects, 0, $limit));
+	}
+
+	/**
+	 * @param TCalendarObject $object the stored event with the times to keep.
+	 * @param TReminder[] $reminders the reminders that are due.
+	 * @since 0.5.0
+	 */
+	public function saveReminders(TCalendarObject $object, array $reminders): void
+	{
+		$this->_objects[$object->getCalendarID()][$object->getName()] = $object;
+		$keys = array_map(fn (TReminder $reminder) => $reminder->getKey(), $this->_reminders);
+		foreach ($reminders as $reminder) {
+			if (!in_array($reminder->getKey(), $keys, true)) {
+				$this->_reminders[++$this->_lastId] = $reminder->withStorage($this->_lastId, 0);
+			}
+		}
+	}
+
+	/**
+	 * @param int $now the time.
+	 * @param int $limit the most reminders to give.
+	 * @return TReminder[] the reminders nobody has claimed until later than now, the first due first.
+	 * @since 0.5.0
+	 */
+	public function findReminders(int $now, int $limit): array
+	{
+		$reminders = array_filter($this->_reminders, fn (TReminder $reminder) => $reminder->getClaimed() <= $now);
+		usort($reminders, fn (TReminder $a, TReminder $b) => [$a->getDue(), $a->getID()] <=> [$b->getDue(), $b->getID()]);
+		return array_slice($reminders, 0, $limit);
+	}
+
+	/**
+	 * @param TReminder $reminder the reminder as it was read.
+	 * @param int $until until when no other may have it.
+	 * @return bool whether no other was faster.
+	 * @since 0.5.0
+	 */
+	public function claimReminder(TReminder $reminder, int $until): bool
+	{
+		$id = (int) $reminder->getID();
+		if (($this->_reminders[$id] ?? null)?->getClaimed() !== $reminder->getClaimed()) {
+			return false;
+		}
+		$this->_reminders[$id] = $reminder->withStorage($id, $until);
+		return true;
+	}
+
+	/**
+	 * @param TReminder $reminder a reminder that needs no more work.
+	 * @since 0.5.0
+	 */
+	public function deleteReminder(TReminder $reminder): void
+	{
+		unset($this->_reminders[(int) $reminder->getID()]);
+	}
+
+	/**
 	 * @param TCalendarObject $object the object.
 	 * @param ?TCalendarObject $existing the object it replaces, or null.
 	 * @return TCalendarObject the object as it is stored.
@@ -277,6 +352,7 @@ class TMemoryCalendarStore extends TModule implements ICalendarStore
 		$now = $this->getClock()->time();
 		$id = $object->getCalendarID();
 		$object = $object->withStorage($existing?->getID() ?? ++$this->_lastId, $existing?->getCreated() ?? $now, $now);
+		$object = $object->withReminders($existing?->getReminded() ?? $now, $object->getHasAlarms() ? 0 : TCalendarObject::UNBOUNDED);
 		if ($existing !== null) {
 			unset($this->_names[$id][$existing->getUid()]);
 		}
@@ -294,6 +370,7 @@ class TMemoryCalendarStore extends TModule implements ICalendarStore
 		$id = $object->getCalendarID();
 		unset($this->_objects[$id][$object->getName()], $this->_names[$id][$object->getUid()]);
 		$this->_invitations = array_diff_key($this->_invitations, array_flip(array_map(fn (TInvitation $invitation) => (int) $invitation->getID(), $this->getInvitations($id, $object->getUid()))));
+		$this->_reminders = array_filter($this->_reminders, fn (TReminder $reminder) => $reminder->getCalendarID() !== $id || $reminder->getUid() !== $object->getUid());
 		$this->raiseChangeNumber($id, $this->getClock()->time());
 	}
 
@@ -319,6 +396,7 @@ class TMemoryCalendarStore extends TModule implements ICalendarStore
 		$to->setDescription($from->getDescription());
 		$to->setColor($from->getColor());
 		$to->setTimeZone($from->getTimeZone());
+		$to->setReminders($from->getReminders());
 		return $to;
 	}
 }

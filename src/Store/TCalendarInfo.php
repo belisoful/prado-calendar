@@ -35,6 +35,8 @@ class TCalendarInfo extends TComponent
 
 	private string $_timeZone = '';
 
+	private bool $_reminders = true;
+
 	/**
 	 * An application gives no arguments. They are for a store, which knows them.
 	 * @param ?int $id the ID, or null for a new calendar.
@@ -175,6 +177,24 @@ class TCalendarInfo extends TComponent
 			throw new TInvalidDataValueException('calendar_timezone_unknown', $value);
 		}
 		$this->_timeZone = $name;
+	}
+
+	/**
+	 * @return bool whether the owner is reminded of its events. Default true.
+	 * @since 0.5.0
+	 */
+	public function getReminders(): bool
+	{
+		return $this->_reminders;
+	}
+
+	/**
+	 * @param bool|string $value whether the owner is reminded of its events.
+	 * @since 0.5.0
+	 */
+	public function setReminders($value): void
+	{
+		$this->_reminders = TPropertyValue::ensureBoolean($value);
 	}
 
 	/**

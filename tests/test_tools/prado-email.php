@@ -101,3 +101,28 @@ class TEmailModule extends \Prado\TModule
 		return $this->status;
 	}
 }
+
+namespace Prado\Email\Mailbox;
+
+interface IEmailMailbox
+{
+	public function open(): void;
+
+	/** @return string[] */
+	public function getUnseenMessageIds(): array;
+
+	public function fetchMessage(string $id): string;
+
+	public function markSeen(string $id): void;
+
+	public function close(): void;
+}
+
+abstract class TImapMailbox extends \Prado\TComponent implements IEmailMailbox
+{
+	/** @param string $value */
+	abstract public function setDsn($value): void;
+
+	/** @param int $value */
+	abstract public function setMaxMessageSize($value): void;
+}

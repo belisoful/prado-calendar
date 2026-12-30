@@ -75,7 +75,7 @@ class TEmailInvitationTransport extends TApplicationComponent implements IInvita
 		$from = $this->_from !== '' ? $this->_from : $module->getFrom();
 		$email->setFrom($from);
 		$email->setTo($message->getRecipient());
-		$organizer = $this->readOrganizer($message->getCalendar());
+		$organizer = $message->getOrganizer() !== '' ? $message->getOrganizer() : $this->readOrganizer($message->getCalendar());
 		if ($organizer !== '') {
 			$email->setReplyTo($organizer);
 		}

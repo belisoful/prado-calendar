@@ -48,6 +48,12 @@ use Prado\TPropertyValue;
  * from the validation key of the {@see \Prado\Security\TSecurityManager}, so links end when that
  * key changes, and the database does not have them.
  *
+ * ## Answers by mail
+ * The buttons of mail programs send the answer to the organizer. With a {@see setReplyAddress ReplyAddress}
+ * each attendee is given an address of their own as that of the organizer. An answer that arrives
+ * there was made from their invitation, so it can be trusted without looking at who sent it.
+ * {@see \Belisoful\Prado\Util\Calendar\Cron\TCalendarReplyTask} reads the mailbox.
+ *
  * @author Brad Anderson <belisoful@icloud.com>
  * @since 0.4.0
  */
@@ -64,6 +70,8 @@ class TInvitationManager extends TComponent
 	private string $_organizer = '';
 
 	private string $_replyUrl = '';
+
+	private string $_replyAddress = '';
 
 	private int $_maxAttendees = 200;
 
@@ -132,6 +140,31 @@ class TInvitationManager extends TComponent
 			throw new TConfigurationException('calendar_invitation_replyurl_invalid', $value);
 		}
 		$this->_replyUrl = $value;
+	}
+
+	/**
+	 * @return string the address for answers by mail with a `*` for the secret, or empty.
+	 * @since 0.5.0
+	 */
+	public function getReplyAddress(): string
+	{
+		return $this->_replyAddress;
+	}
+
+	/**
+	 * Sets where mail programs send answers. All addresses this can make must arrive in one mailbox.
+	 * @param string $value an address with one `*` before the `@`, such as `calendar+*@example.com`; empty to have answers sent to the organizer.
+	 * @throws TConfigurationException when it is not such an address, or is too long with a secret.
+	 * @since 0.5.0
+	 */
+	public function setReplyAddress($value): void
+	{
+		$value = TPropertyValue::ensureString($value);
+		// A secret has up to 37 characters, and a mailbox name up to 64.
+		if ($value !== '' && !preg_match('/^(?=[^@]{1,28}@)[a-z0-9._+=-]*\*[a-z0-9._+=-]*@[a-z0-9.-]{1,190}$/Di', $value)) {
+			throw new TConfigurationException('calendar_invitation_replyaddress_invalid', $value);
+		}
+		$this->_replyAddress = $value;
 	}
 
 	/**
@@ -321,6 +354,46 @@ class TInvitationManager extends TComponent
 	}
 
 	/**
+	 * @param TInvitation $invitation a stored invitation.
+	 * @return string the address its attendee answers to by mail, or empty when there is no {@see getReplyAddress}.
+	 * @since 0.5.0
+	 */
+	public function createReplyAddress(TInvitation $invitation): string
+	{
+		if ($this->_replyAddress === '') {
+			return '';
+		}
+		// Not the secret of the link, as others see this one when they get a copy of the invitation.
+		$hash = hash_hmac('sha256', 'prado-calendar/reply-address/' . $invitation->getID() . '/' . $invitation->getSalt(), $this->getSecretKey(), true);
+		$secret = '';
+		for ($i = 0; $i < 26; $i++) {
+			$secret .= 'abcdefghijklmnopqrstuvwxyz234567'[ord($hash[$i]) & 31]; // Case may be lost on the way.
+		}
+		return str_replace('*', $invitation->getID() . '-' . $secret, $this->_replyAddress);
+	}
+
+	/**
+	 * @param string $text the text of address headers.
+	 * @return ?TInvitation the invitation with a reply address in the text, or null when there is none.
+	 * @since 0.5.0
+	 */
+	public function findByReplyAddress(string $text): ?TInvitation
+	{
+		if ($this->_replyAddress === '') {
+			return null;
+		}
+		$pattern = str_replace('\*', '(?<id>[1-9]\d{0,9})-[a-z2-7]{26}', preg_quote($this->_replyAddress, '/'));
+		preg_match_all("/(?<![a-z0-9._+=-]){$pattern}(?![a-z0-9-])/i", substr($text, 0, 100000), $matches, PREG_SET_ORDER);
+		foreach (array_slice($matches, 0, 10) as $match) {
+			$row = (int) $match['id'] > 2147483647 ? null : $this->_module->getStore()->getInvitation((int) $match['id']);
+			if ($row !== null && hash_equals(strtolower($this->createReplyAddress($row)), strtolower($match[0]))) {
+				return $row;
+			}
+		}
+		return null;
+	}
+
+	/**
 	 * @return string the key the links are made with.
 	 */
 	protected function getSecretKey(): string
@@ -411,14 +484,21 @@ class TInvitationManager extends TComponent
 					$builder->addComponent($zone);
 				}
 			}
+			$details = new TInvitationDetails(clone $components[0], $row->getEmail(), $method !== TItipMessage::METHOD_REQUEST, $this->createZones($object));
+			$organizer = (new TCalendarEvent($components[0]))->getOrganizer() ?? '';
+			$address = $this->createReplyAddress($row);
 			foreach ($components as $component) {
+				$property = $component->getProperty('ORGANIZER');
+				if ($address !== '' && $property !== null) {
+					$property = $property->withRawValue('mailto:' . $address);
+					$component->setProperty($property->getParameter('CN') === null ? $property->withParameter('CN', $organizer) : $property);
+				}
 				$builder->addComponent($component);
 			}
 			$calendar = $builder->build()->addProperty(new TICalProperty('METHOD', $method));
 			$isRequest = $method === TItipMessage::METHOD_REQUEST;
 			$url = $isRequest && $this->_replyUrl !== '' ? $this->_replyUrl . (str_contains($this->_replyUrl, '?') ? '&' : '?') . 'token=' . $this->createToken($row) : '';
-			$details = new TInvitationDetails($components[0], $row->getEmail(), !$isRequest, $this->createZones($object));
-			yield new TItipMessage($method, $row->getEmail(), $calendar, $details, $row->getParts() !== [], $url);
+			yield new TItipMessage($method, $row->getEmail(), $calendar, $details, $row->getParts() !== [], $url, $organizer);
 		}
 	}
 

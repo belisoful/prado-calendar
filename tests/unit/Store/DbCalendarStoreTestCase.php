@@ -60,7 +60,7 @@ abstract class DbCalendarStoreTestCase extends CalendarStoreTestCase
 			while ($connection->getCurrentTransaction() !== null) {
 				$connection->rollback();
 			}
-			foreach (['calendar', 'calendar_object', 'calendar_feed_token', 'calendar_invitation'] as $table) {
+			foreach (['calendar', 'calendar_object', 'calendar_feed_token', 'calendar_invitation', 'calendar_reminder'] as $table) {
 				$connection->createCommand("DROP TABLE IF EXISTS {$this->prefix}{$table}")->execute();
 			}
 		}
@@ -121,5 +121,34 @@ abstract class DbCalendarStoreTestCase extends CalendarStoreTestCase
 		$this->assertSame(40, $this->store->getObject($id, $counter->getName())->getSequence(), 'no update was lost');
 		$this->assertCount(41, self::names($this->store->getObjects($id)));
 		$this->assertSame($number + 80, $this->store->getCalendar($id)->getChangeNumber());
+	}
+
+	/** Several cron workers run at the same time, and each reminder comes once. */
+	public function testConcurrentReminders()
+	{
+		$this->setTime(self::NOW - 7200);
+		$id = $this->addCalendar()->getID();
+		for ($i = 0; $i < 30; $i++) {
+			$this->add($id, "e{$i}", 'DTSTART:' . gmdate('Ymd\THis\Z', self::NOW + 600) . "\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\n");
+		}
+		$connection = $this->store->getDbConnection();
+		$environment = getenv() + [];
+		$environment['STORE_ARGS'] = json_encode([$connection->getConnectionString(), $connection->getUsername(), $connection->getPassword(), $this->prefix, self::NOW]);
+		$environment['XDEBUG_MODE'] = 'off';
+		$processes = $uids = [];
+		for ($i = 0; $i < 4; $i++) {
+			$processes[] = [proc_open([PHP_BINARY, __DIR__ . '/reminder-worker.php'], [1 => ['pipe', 'w'], 2 => ['redirect', 1]], $pipes, null, $environment), $pipes[1]];
+		}
+		foreach ($processes as [$process, $pipe]) {
+			$output = explode("\n", trim(stream_get_contents($pipe)));
+			$this->assertSame('done', array_pop($output), implode("\n", $output));
+			$this->assertSame(0, proc_close($process));
+			array_push($uids, ...$output);
+		}
+		sort($uids);
+		$expected = array_map(fn (int $i) => "e{$i}", range(0, 29));
+		sort($expected);
+		$this->assertSame($expected, $uids);
+		$this->assertSame([], $this->store->findReminders(self::NOW + 99999, 100));
 	}
 }

@@ -27,8 +27,9 @@ class TInvitationReplyEventParameter extends TEventParameter
 	 * @param TCalendarObject $object the event with the answer.
 	 * @param string $email the address of the attendee.
 	 * @param string $status the answer: ACCEPTED, TENTATIVE or DECLINED.
+	 * @param ?TItipReply $reply the mailed answer, or null when it was given on the page of the link.
 	 */
-	public function __construct(private readonly TCalendarObject $object, private readonly string $email, private readonly string $status)
+	public function __construct(private readonly TCalendarObject $object, private readonly string $email, private readonly string $status, private readonly ?TItipReply $reply = null)
 	{
 		parent::__construct();
 	}
@@ -55,5 +56,14 @@ class TInvitationReplyEventParameter extends TEventParameter
 	public function getStatus(): string
 	{
 		return $this->status;
+	}
+
+	/**
+	 * @return ?TItipReply the answer as it came by mail, with a comment perhaps, or null when it was given on the page of a reply link.
+	 * @since 0.5.0
+	 */
+	public function getReply(): ?TItipReply
+	{
+		return $this->reply;
 	}
 }

@@ -5,6 +5,24 @@ All notable changes to this package are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.5.0 - unreleased
+
+### Added
+
+- `TCalendarReminderTask` finds the reminders that are due, once each with any number of cron
+  processes. `TCalendarModule` raises `OnReminderDue` and then the global event `fxNotify`.
+- `TCalendarInfo::setReminders()` and the `<reminders>` element.
+- `TCalendarReplyTask` reads the answers of mail programs from a mailbox. `ReplyAddress` gives each
+  attendee an address with a secret; other answers raise `OnReplyHeld`, and
+  `TCalendarModule::applyReply()` saves one that the organizer confirms.
+- `ICalendarStore` keeps reminders. A store of an application needs `findObjectsToRemind()`,
+  `saveReminders()`, `findReminders()`, `claimReminder()` and `deleteReminder()`.
+
+### Changed
+
+- The tables `calendar`, `calendar_object` and `calendar_invitation` have new columns, which are not
+  added to existing tables. Databases made by an unreleased version have to be made again.
+
 ## 0.4.0 - unreleased
 
 ### Added

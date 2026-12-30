@@ -11,6 +11,7 @@
 namespace Belisoful\Prado\Util\Calendar\Store;
 
 use Belisoful\Prado\Util\Calendar\Invite\TInvitation;
+use Belisoful\Prado\Util\Calendar\Reminder\TReminder;
 use Belisoful\Prado\Util\Calendar\TCalendarFeedToken;
 use Prado\Exceptions\TInvalidOperationException;
 
@@ -168,4 +169,46 @@ interface ICalendarStore
 	 * @since 0.4.0
 	 */
 	public function getInvitations(int $calendarId, string $uid): array;
+
+	/**
+	 * Finds the events whose reminders have to be looked at. A new or changed event with alarms is
+	 * one of them, and so is each when its {@see TCalendarObject::getNextReminder} comes.
+	 * @param int $now the time.
+	 * @param int $limit the most events to give.
+	 * @return list<array{0: int, 1: string}> the ID of the calendar and the UID of each, the latest due first.
+	 * @since 0.5.0
+	 */
+	public function findObjectsToRemind(int $now, int $limit): array;
+
+	/**
+	 * Keeps the reminders of an event that are due, and when to look at it again. A reminder that
+	 * is there already is not added again. Call it in {@see transact}.
+	 * @param TCalendarObject $object the stored event, from {@see TCalendarObject::withReminders}.
+	 * @param TReminder[] $reminders the reminders.
+	 * @since 0.5.0
+	 */
+	public function saveReminders(TCalendarObject $object, array $reminders): void;
+
+	/**
+	 * @param int $now the time.
+	 * @param int $limit the most reminders to give.
+	 * @return TReminder[] the reminders nobody has claimed until later than now, the first due first.
+	 * @since 0.5.0
+	 */
+	public function findReminders(int $now, int $limit): array;
+
+	/**
+	 * Lets one process handle a reminder.
+	 * @param TReminder $reminder the reminder as it was read.
+	 * @param int $until until when no other process may have it.
+	 * @return bool whether no other process was faster.
+	 * @since 0.5.0
+	 */
+	public function claimReminder(TReminder $reminder, int $until): bool;
+
+	/**
+	 * @param TReminder $reminder a reminder that needs no more work.
+	 * @since 0.5.0
+	 */
+	public function deleteReminder(TReminder $reminder): void;
 }

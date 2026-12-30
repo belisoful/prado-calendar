@@ -11,6 +11,7 @@
 namespace Belisoful\Prado\Util\Calendar\Store;
 
 use Belisoful\Prado\Util\Calendar\Invite\TInvitation;
+use Belisoful\Prado\Util\Calendar\Reminder\TReminder;
 use Belisoful\Prado\Util\Calendar\TCalendarFeedToken;
 use Prado\Data\TDbCommand;
 use Prado\Data\TDbConnection;
@@ -44,6 +45,7 @@ use Prado\Util\TDbModule;
  * | `calendar_object` | the objects, with their iCalendar text |
  * | `calendar_feed_token` | the feed links |
  * | `calendar_invitation` | what the attendees of events were told |
+ * | `calendar_reminder` | the reminders that are due and not yet handled |
  *
  * The tables are made when they are missing, unless {@see setAutoCreateTables AutoCreateTables} is false.
  *
@@ -67,7 +69,7 @@ class TDbCalendarStore extends TDbModule implements ICalendarStore
 		'calendar' => [
 			'columns' => [
 				'owner' => 'VARCHAR(190) NOT NULL', 'name' => 'VARCHAR(190) NOT NULL', 'description' => 'TEXT NOT NULL', 'color' => 'VARCHAR(32) NOT NULL',
-				'timezone' => 'VARCHAR(64) NOT NULL', 'change_number' => 'BIGINT NOT NULL', 'created' => 'BIGINT NOT NULL', 'updated' => 'BIGINT NOT NULL',
+				'timezone' => 'VARCHAR(64) NOT NULL', 'reminders' => 'SMALLINT NOT NULL', 'change_number' => 'BIGINT NOT NULL', 'created' => 'BIGINT NOT NULL', 'updated' => 'BIGINT NOT NULL',
 			],
 			'unique' => [],
 			'indexes' => ['owner' => 'owner'],
@@ -77,10 +79,10 @@ class TDbCalendarStore extends TDbModule implements ICalendarStore
 				'calendar_id' => 'INTEGER NOT NULL', 'name' => 'VARCHAR(190) NOT NULL', 'name_key' => 'CHAR(64) NOT NULL', 'uid' => 'TEXT NOT NULL', 'uid_key' => 'CHAR(64) NOT NULL',
 				'component' => 'VARCHAR(16) NOT NULL', 'data' => 'TEXT NOT NULL', 'etag' => 'CHAR(64) NOT NULL', 'first_start' => 'BIGINT NOT NULL',
 				'last_end' => 'BIGINT NOT NULL', 'is_recurring' => 'SMALLINT NOT NULL', 'summary' => 'VARCHAR(255) NOT NULL', 'sequence' => 'INTEGER NOT NULL',
-				'dtstamp' => 'BIGINT NOT NULL', 'created' => 'BIGINT NOT NULL', 'updated' => 'BIGINT NOT NULL',
+				'dtstamp' => 'BIGINT NOT NULL', 'created' => 'BIGINT NOT NULL', 'updated' => 'BIGINT NOT NULL', 'reminded' => 'BIGINT NOT NULL', 'next_reminder' => 'BIGINT NOT NULL',
 			],
 			'unique' => ['name_key', 'uid_key'],
-			'indexes' => ['range' => 'calendar_id, first_start, last_end'],
+			'indexes' => ['range' => 'calendar_id, first_start, last_end', 'reminder' => 'next_reminder'],
 		],
 		'calendar_feed_token' => [
 			'columns' => [
@@ -94,10 +96,18 @@ class TDbCalendarStore extends TDbModule implements ICalendarStore
 			'columns' => [
 				'calendar_id' => 'INTEGER NOT NULL', 'uid' => 'TEXT NOT NULL', 'uid_key' => 'CHAR(64) NOT NULL', 'email' => 'VARCHAR(254) NOT NULL', 'email_key' => 'CHAR(64) NOT NULL',
 				'salt' => 'CHAR(32) NOT NULL', 'sequence' => 'INTEGER NOT NULL', 'digest' => 'VARCHAR(64) NOT NULL', 'parts' => 'TEXT NOT NULL',
-				'sent' => 'BIGINT', 'replied' => 'BIGINT', 'claimed' => 'BIGINT NOT NULL',
+				'sent' => 'BIGINT', 'replied' => 'BIGINT', 'claimed' => 'BIGINT NOT NULL', 'reply_sequence' => 'INTEGER NOT NULL', 'reply_stamp' => 'BIGINT NOT NULL',
 			],
 			'unique' => ['email_key'],
 			'indexes' => ['calendar' => 'calendar_id', 'uid' => 'uid_key'],
+		],
+		'calendar_reminder' => [
+			'columns' => [
+				'calendar_id' => 'INTEGER NOT NULL', 'uid' => 'TEXT NOT NULL', 'uid_key' => 'CHAR(64) NOT NULL', 'reminder_key' => 'CHAR(64) NOT NULL',
+				'starts' => 'BIGINT NOT NULL', 'due' => 'BIGINT NOT NULL', 'message' => 'VARCHAR(255) NOT NULL', 'claimed' => 'BIGINT NOT NULL',
+			],
+			'unique' => ['reminder_key'],
+			'indexes' => ['calendar' => 'calendar_id', 'uid' => 'uid_key', 'due' => 'due'],
 		],
 	];
 
@@ -186,13 +196,17 @@ class TDbCalendarStore extends TDbModule implements ICalendarStore
 		$now = $this->getClock()->time();
 		$values = [
 			'owner' => $calendar->getOwner(), 'name' => $calendar->getName(), 'description' => $calendar->getDescription(),
-			'color' => $calendar->getColor(), 'timezone' => $calendar->getTimeZone(), 'updated' => $now,
+			'color' => $calendar->getColor(), 'timezone' => $calendar->getTimeZone(), 'reminders' => (int) $calendar->getReminders(), 'updated' => $now,
 		];
 		$id = $calendar->getID();
 		if ($id === null) {
 			$id = $this->insert('calendar', $values + ['change_number' => 1, 'created' => $now]);
 		} else {
-			$this->transact($id, function () use ($id, $values): void {
+			$this->transact($id, function () use ($id, $values, $calendar): void {
+				$previous = $this->getCalendar($id);
+				if ($previous?->getReminders() !== $calendar->getReminders() || $previous->getTimeZone() !== $calendar->getTimeZone()) {
+					$this->execute('UPDATE ' . $this->getTableName('calendar_object') . ' SET next_reminder = 0 WHERE calendar_id = :id AND next_reminder < :never', [':id' => $id, ':never' => TCalendarObject::UNBOUNDED]);
+				}
 				$this->update('calendar', $id, $values);
 				$this->_locked[$id] = true;
 			});
@@ -214,6 +228,7 @@ class TDbCalendarStore extends TDbModule implements ICalendarStore
 			$this->execute('DELETE FROM ' . $this->getTableName('calendar_object') . ' WHERE calendar_id = :id', [':id' => $id]);
 			$this->execute('DELETE FROM ' . $this->getTableName('calendar_feed_token') . ' WHERE calendar_id = :id', [':id' => $id]);
 			$this->execute('DELETE FROM ' . $this->getTableName('calendar_invitation') . ' WHERE calendar_id = :id', [':id' => $id]);
+			$this->execute('DELETE FROM ' . $this->getTableName('calendar_reminder') . ' WHERE calendar_id = :id', [':id' => $id]);
 			return $this->execute('DELETE FROM ' . $this->getTableName('calendar') . ' WHERE id = :id', [':id' => $id]) > 0;
 		});
 	}
@@ -387,6 +402,7 @@ class TDbCalendarStore extends TDbModule implements ICalendarStore
 		$values = [
 			'sequence' => $invitation->getSequence(), 'digest' => $invitation->getDigest(), 'parts' => (string) json_encode($invitation->getParts(), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
 			'sent' => $invitation->getSent(), 'replied' => $invitation->getReplied(), 'claimed' => $invitation->getClaimed(),
+			'reply_sequence' => $invitation->getReplySequence(), 'reply_stamp' => $invitation->getReplyStamp(),
 		];
 		$id = $invitation->getID();
 		if ($id === null) {
@@ -425,6 +441,82 @@ class TDbCalendarStore extends TDbModule implements ICalendarStore
 	}
 
 	/**
+	 * @param int $now the time.
+	 * @param int $limit the most events to give.
+	 * @return list<array{0: int, 1: string}> the ID of the calendar and the UID of each event whose reminders have to be looked at.
+	 * @since 0.5.0
+	 */
+	public function findObjectsToRemind(int $now, int $limit): array
+	{
+		$this->ensureTables();
+		$sql = 'SELECT calendar_id, uid FROM ' . $this->getTableName('calendar_object') . ' WHERE next_reminder <= :now ORDER BY next_reminder DESC, id LIMIT ' . $limit;
+		return array_values(array_map(function (array $row): array {
+			$row = array_change_key_case($row);
+			return [(int) $row['calendar_id'], (string) $row['uid']];
+		}, $this->createCommand($sql, [':now' => $now])->query()->readAll()));
+	}
+
+	/**
+	 * @param TCalendarObject $object the stored event with the times to keep.
+	 * @param TReminder[] $reminders the reminders that are due.
+	 * @since 0.5.0
+	 */
+	public function saveReminders(TCalendarObject $object, array $reminders): void
+	{
+		$this->update('calendar_object', (int) $object->getID(), ['reminded' => $object->getReminded(), 'next_reminder' => $object->getNextReminder()]);
+		foreach ($reminders as $reminder) {
+			if ($this->select('calendar_reminder', 'reminder_key = :key', [':key' => $reminder->getKey()]) === []) {
+				$this->insert('calendar_reminder', [
+					'calendar_id' => $reminder->getCalendarID(), 'uid' => $reminder->getUid(), 'uid_key' => $this->createKey($reminder->getCalendarID(), $reminder->getUid()),
+					'reminder_key' => $reminder->getKey(), 'starts' => $reminder->getStart(), 'due' => $reminder->getDue(), 'message' => $reminder->getMessage(), 'claimed' => 0,
+				]);
+			}
+		}
+	}
+
+	/**
+	 * @param int $now the time.
+	 * @param int $limit the most reminders to give.
+	 * @return TReminder[] the reminders nobody has claimed until later than now, the first due first.
+	 * @since 0.5.0
+	 */
+	public function findReminders(int $now, int $limit): array
+	{
+		return array_map(fn (array $row) => new TReminder(
+			(int) $row['calendar_id'],
+			(string) $row['uid'],
+			(int) $row['starts'],
+			(int) $row['due'],
+			(string) $row['message'],
+			(int) $row['id'],
+			(int) $row['claimed']
+		), $this->select('calendar_reminder', 'claimed <= :now', [':now' => $now], $limit, 'due, id'));
+	}
+
+	/**
+	 * @param TReminder $reminder the reminder as it was read.
+	 * @param int $until until when no other process may have it.
+	 * @return bool whether no other process was faster.
+	 * @since 0.5.0
+	 */
+	public function claimReminder(TReminder $reminder, int $until): bool
+	{
+		return $this->execute(
+			'UPDATE ' . $this->getTableName('calendar_reminder') . ' SET claimed = :until WHERE id = :id AND claimed = :claimed',
+			[':until' => $until, ':id' => $reminder->getID(), ':claimed' => $reminder->getClaimed()]
+		) > 0;
+	}
+
+	/**
+	 * @param TReminder $reminder a reminder that needs no more work.
+	 * @since 0.5.0
+	 */
+	public function deleteReminder(TReminder $reminder): void
+	{
+		$this->execute('DELETE FROM ' . $this->getTableName('calendar_reminder') . ' WHERE id = :id', [':id' => $reminder->getID()]);
+	}
+
+	/**
 	 * @param TCalendarObject $object the object.
 	 * @param ?TCalendarObject $existing the object it replaces, or null.
 	 * @return TCalendarObject the object as it is stored.
@@ -436,19 +528,19 @@ class TDbCalendarStore extends TDbModule implements ICalendarStore
 			'uid' => $object->getUid(), 'uid_key' => $this->createKey($object->getCalendarID(), $object->getUid()), 'component' => $object->getComponentName(),
 			'data' => $object->getData(), 'etag' => $object->getETag(), 'first_start' => $object->getFirstStart(), 'last_end' => $object->getLastEnd(),
 			'is_recurring' => (int) $object->getIsRecurring(), 'summary' => $object->getSummary(), 'sequence' => $object->getSequence(),
-			'dtstamp' => $object->getDtStamp(), 'updated' => $now,
+			'dtstamp' => $object->getDtStamp(), 'updated' => $now, 'next_reminder' => $object->getHasAlarms() ? 0 : TCalendarObject::UNBOUNDED,
 		];
 		$id = $existing?->getID();
 		if ($id === null) {
 			$id = $this->insert('calendar_object', $values + [
 				'calendar_id' => $object->getCalendarID(), 'name' => $object->getName(),
-				'name_key' => $this->createKey($object->getCalendarID(), $object->getName()), 'created' => $now,
+				'name_key' => $this->createKey($object->getCalendarID(), $object->getName()), 'created' => $now, 'reminded' => $now,
 			]);
 		} else {
 			$this->update('calendar_object', $id, $values);
 		}
 		$this->_locked[$object->getCalendarID()] = true;
-		return $object->withStorage($id, $existing?->getCreated() ?? $now, $now);
+		return $object->withStorage($id, $existing?->getCreated() ?? $now, $now)->withReminders($existing?->getReminded() ?? $now, $values['next_reminder']);
 	}
 
 	/**
@@ -457,7 +549,9 @@ class TDbCalendarStore extends TDbModule implements ICalendarStore
 	protected function removeObject(TCalendarObject $object): void
 	{
 		$this->execute('DELETE FROM ' . $this->getTableName('calendar_object') . ' WHERE id = :id', [':id' => $object->getID()]);
-		$this->execute('DELETE FROM ' . $this->getTableName('calendar_invitation') . ' WHERE uid_key = :key', [':key' => $this->createKey($object->getCalendarID(), $object->getUid())]);
+		foreach (['calendar_invitation', 'calendar_reminder'] as $table) {
+			$this->execute('DELETE FROM ' . $this->getTableName($table) . ' WHERE uid_key = :key', [':key' => $this->createKey($object->getCalendarID(), $object->getUid())]);
+		}
 		$this->_locked[$object->getCalendarID()] = true;
 	}
 
@@ -494,6 +588,7 @@ class TDbCalendarStore extends TDbModule implements ICalendarStore
 		$calendar->setDescription($row['description']);
 		$calendar->setColor($row['color']);
 		$calendar->setTimeZone($row['timezone']);
+		$calendar->setReminders((bool) $row['reminders']);
 		return $calendar;
 	}
 
@@ -517,7 +612,9 @@ class TDbCalendarStore extends TDbModule implements ICalendarStore
 			(int) $row['dtstamp'],
 			(int) $row['id'],
 			(int) $row['created'],
-			(int) $row['updated']
+			(int) $row['updated'],
+			(int) $row['reminded'],
+			(int) $row['next_reminder']
 		);
 	}
 
@@ -559,7 +656,9 @@ class TDbCalendarStore extends TDbModule implements ICalendarStore
 			$time($row['sent']),
 			$time($row['replied']),
 			(int) $row['claimed'],
-			(int) $row['id']
+			(int) $row['id'],
+			(int) $row['reply_sequence'],
+			(int) $row['reply_stamp']
 		);
 	}
 
@@ -592,12 +691,13 @@ class TDbCalendarStore extends TDbModule implements ICalendarStore
 	 * @param string $condition the SQL condition.
 	 * @param array<string, mixed> $parameters its parameters.
 	 * @param ?int $limit the most rows, or null for all.
-	 * @return list<array<string, mixed>> the rows by ID.
+	 * @param string $order the columns to sort by.
+	 * @return list<array<string, mixed>> the rows.
 	 */
-	private function select(string $table, string $condition, array $parameters, ?int $limit = null): array
+	private function select(string $table, string $condition, array $parameters, ?int $limit = null, string $order = 'id'): array
 	{
 		$this->ensureTables();
-		$sql = 'SELECT * FROM ' . $this->getTableName($table) . ' WHERE ' . $condition . ' ORDER BY id' . ($limit === null ? '' : ' LIMIT ' . $limit);
+		$sql = 'SELECT * FROM ' . $this->getTableName($table) . ' WHERE ' . $condition . ' ORDER BY ' . $order . ($limit === null ? '' : ' LIMIT ' . $limit);
 		$rows = $this->createCommand($sql, $parameters)->query()->readAll();
 		return array_values(array_map(fn (array $row) => array_change_key_case($row), $rows));
 	}
