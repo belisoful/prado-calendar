@@ -57,8 +57,9 @@ class TICalSplitter extends TComponent
 		foreach (array_keys($groups) as $key) {
 			[$text, $ids] = $groups[$key];
 			unset($groups[$key]);
-			$zoneText = implode('', array_intersect_key($zones, $ids));
-			$calendars = $reader->readLines($this->unpack("0 BEGIN:VCALENDAR\n" . $head . $zoneText . $text . "0 END:VCALENDAR\n"));
+			$parts = ["0 BEGIN:VCALENDAR\n" . $head, ...array_values(array_intersect_key($zones, $ids)), $text, "0 END:VCALENDAR\n"];
+			unset($text); // A group can be as large as the input, so it is not copied.
+			$calendars = $reader->readLines($this->unpack($parts));
 			foreach ($reader->getProblems() as $problem) {
 				if (count($this->_problems) < $this->getLimits()->getMaxProblems()) {
 					$this->_problems[] = $problem;
@@ -163,16 +164,18 @@ class TICalSplitter extends TComponent
 	}
 
 	/**
-	 * @param string $text lines with their numbers in front.
+	 * @param string[] $parts lines with their numbers in front.
 	 * @return \Generator<int, string> the lines by number.
 	 */
-	private function unpack(string $text): \Generator
+	private function unpack(array $parts): \Generator
 	{
-		$position = 0;
-		while (($end = strpos($text, "\n", $position)) !== false) {
-			$space = (int) strpos($text, ' ', $position);
-			yield (int) substr($text, $position, $space - $position) => substr($text, $space + 1, $end - $space - 1);
-			$position = $end + 1;
+		foreach ($parts as $text) {
+			$position = 0;
+			while (($end = strpos($text, "\n", $position)) !== false) {
+				$space = (int) strpos($text, ' ', $position);
+				yield (int) substr($text, $position, $space - $position) => substr($text, $space + 1, $end - $space - 1);
+				$position = $end + 1;
+			}
 		}
 	}
 }

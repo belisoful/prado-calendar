@@ -28,6 +28,9 @@ use Prado\TPropertyValue;
  * date. {@see setPreferEmbedded PreferEmbedded} turns that around. Any other TZID is read in the
  * default zone and is listed by {@see getUnresolved}.
  *
+ * Some Linux distributions leave old names such as `US/Eastern` out of their database. They then
+ * mean the zone that ICU says they are another name of.
+ *
  * @author Brad Anderson <belisoful@icloud.com>
  * @since 0.1.0
  */
@@ -46,6 +49,9 @@ class TCalendarTimeZoneResolver
 		'mst' => 'America/Phoenix',
 		'wet' => 'Europe/Lisbon',
 	];
+
+	/** Names of three letters that ICU gives a zone, as the database does. Its others are abbreviations, which name no place. */
+	private const SHORT_NAMES = ['PRC', 'ROC', 'ROK', 'UCT'];
 
 	/** @var ?array<string, string> the names of the database by their lower-case form. */
 	private static ?array $_names = null;
@@ -211,8 +217,27 @@ class TCalendarTimeZoneResolver
 				self::$_names[strtolower($identifier)] = $identifier;
 			}
 			unset(self::$_names['factory']);
-			self::$_names = self::ALIASES + self::$_names;
+			self::$_names = self::ALIASES + self::$_names + self::findOldNames(self::$_names);
 		}
 		return self::$_names[strtolower($name)] ?? null;
+	}
+
+	/**
+	 * @param array<string, string> $names the names of the database by their lower-case form.
+	 * @return array<string, string> the zones of the database by the lower-case form of the names it lacks.
+	 */
+	private static function findOldNames(array $names): array
+	{
+		$old = [];
+		foreach ($names as $name) {
+			for ($i = (int) \IntlTimeZone::countEquivalentIDs($name) - 1; $i >= 0; $i--) {
+				$other = (string) \IntlTimeZone::getEquivalentID($name, $i);
+				$key = strtolower($other);
+				if (!isset($names[$key]) && !isset($old[$key]) && (strlen($other) !== 3 || in_array($other, self::SHORT_NAMES, true))) {
+					$old[$key] = $names[strtolower((string) \IntlTimeZone::getCanonicalID($other))] ?? $name;
+				}
+			}
+		}
+		return $old;
 	}
 }

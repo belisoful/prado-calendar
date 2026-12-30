@@ -16,7 +16,6 @@ class TCalendarTimeZoneResolverTest extends PHPUnit\Framework\TestCase
 	{
 		return [
 			['europe/BERLIN', 'Europe/Berlin'],
-			['US/Eastern', 'US/Eastern'],
 			['CET', 'Europe/Brussels'],
 			['/freeassociation.sourceforge.net/Tzfile/Europe/Berlin', 'Europe/Berlin'],
 			['/a/America/Argentina/Ushuaia', 'America/Argentina/Ushuaia'],
@@ -24,6 +23,20 @@ class TCalendarTimeZoneResolverTest extends PHPUnit\Framework\TestCase
 			['x/Europe/Berlin', null],
 			['+02:00', null], ['EDT', null], ['Factory', null], ['', null], ['/', null], ['W. Europe Standard Time', null], ["Europe/Berlin\0", null],
 		];
+	}
+
+	public function testOldNames()
+	{
+		$this->assertContains(TCalendarTimeZoneResolver::findName('US/Eastern'), ['US/Eastern', 'America/New_York']);
+		// Debian and Ubuntu leave these names out, unless the package tzdata-legacy is installed.
+		$names = array_diff(DateTimeZone::listIdentifiers(DateTimeZone::ALL_WITH_BC), ['US/Eastern', 'Asia/Calcutta', 'GB', 'PRC', 'Cuba']);
+		$names = array_combine(array_map(strtolower(...), $names), $names);
+		$old = (new ReflectionMethod(TCalendarTimeZoneResolver::class, 'findOldNames'))->invoke(null, $names);
+		$expected = ['us/eastern' => 'America/New_York', 'asia/calcutta' => 'Asia/Kolkata', 'gb' => 'Europe/London', 'prc' => 'Asia/Shanghai', 'cuba' => 'America/Havana'];
+		$this->assertEquals($expected, array_intersect_key($old, $expected));
+		foreach (['ist', 'pst', 'ect'] as $abbreviation) {
+			$this->assertArrayNotHasKey($abbreviation, $old);
+		}
 	}
 
 	public function testAnUnknownZoneIsTheDefaultAndIsListed()
